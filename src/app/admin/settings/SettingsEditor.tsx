@@ -135,6 +135,27 @@ export function SettingsEditor({ initialSettings }: { initialSettings: Record<st
       </div>
 
       <div className="glass p-8 rounded-3xl border border-border/50 shadow-sm space-y-6">
+        <div className="flex items-center space-x-3 text-blue-600 mb-2">
+            <ShieldCheck className="h-5 w-5" />
+            <h2 className="text-xl font-bold font-outfit">Payment Gateway (Paystack)</h2>
+        </div>
+        
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">Paystack Secret Key</label>
+            <input 
+              type="password"
+              value={settings["PAYSTACK_SECRET_KEY"] || ""}
+              onChange={(e) => setSettings({...settings, PAYSTACK_SECRET_KEY: e.target.value})}
+              className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+              placeholder="sk_live_..."
+            />
+            <p className="text-[10px] text-muted-foreground">Used for Paystack checkout initialization, payment verification, and webhooks.</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="glass p-8 rounded-3xl border border-border/50 shadow-sm space-y-6">
         <div className="flex items-center space-x-3 text-green-600 mb-2">
             <ShieldCheck className="h-5 w-5" />
             <h2 className="text-xl font-bold font-outfit">Payment Gateway (Moolre)</h2>

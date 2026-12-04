@@ -17,43 +17,97 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json();
-    const { bundleId, phone, paymentRef, _amount, agentId, paymentMethod = "MOOLRE" } = body;
-    
-    if (paymentMethod === "MOOLRE" && paymentRef) {
-        const existingOrder = await prisma.order.findUnique({
-            where: { paymentRef },
-            include: { bundle: true }
-        });
-        if (existingOrder) {
-            return NextResponse.json(existingOrder, { status: 200 });
-        }
+    const {
+      bundleId: rawBundleId,
+      phone: rawPhone,
+      paymentRef,
+      agentId: rawAgentId,
+      paymentMethod = "PAYSTACK",
+    } = body;
+
+    if (paymentMethod !== "WALLET" && paymentMethod !== "PAYSTACK") {
+      return NextResponse.json({ message: "Unsupported payment method" }, { status: 400 });
     }
-    
-    if (typeof bundleId !== "string" || !bundleId || typeof phone !== "string" || !phone) {
-        return NextResponse.json({ message: "Bundle ID and phone number are required" }, { status: 400 });
+
+    let bundleId = typeof rawBundleId === "string" ? rawBundleId : "";
+    let phone = typeof rawPhone === "string" ? rawPhone : "";
+    let agentId: string | null = typeof rawAgentId === "string" && rawAgentId ? rawAgentId : null;
+    let verifiedPaystackAmountPesewas: number | null = null;
+
+    if (paymentMethod === "PAYSTACK") {
+      if (typeof paymentRef !== "string" || !paymentRef.trim()) {
+        return NextResponse.json({ message: "Payment reference is required" }, { status: 400 });
+      }
+
+      const trimmedRef = paymentRef.trim();
+
+      // Idempotency check: if webhook or previous call already created the order, return it
+      const existingOrder = await prisma.order.findUnique({
+        where: { paymentRef: trimmedRef },
+        include: { bundle: true },
+      });
+      if (existingOrder) {
+        return NextResponse.json(existingOrder, { status: 200 });
+      }
+
+      // Verify payment directly with Paystack before fulfilling any order
+      const paystackSetting = await prisma.systemSetting.findUnique({
+        where: { key: "PAYSTACK_SECRET_KEY" },
+      });
+      const paystackSecret = paystackSetting?.value || process.env.PAYSTACK_SECRET_KEY;
+
+      if (!paystackSecret) {
+        console.error("Orders API: PAYSTACK_SECRET_KEY not configured");
+        return NextResponse.json({ message: "Payment gateway configuration error" }, { status: 500 });
+      }
+
+      const verifyRes = await fetch(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(trimmedRef)}`,
+        {
+          headers: { Authorization: `Bearer ${paystackSecret}` },
+        }
+      );
+      const verifyData = await verifyRes.json().catch(() => null);
+
+      if (!verifyRes.ok || !verifyData?.status || verifyData?.data?.status !== "success") {
+        return NextResponse.json(
+          { message: "Payment verification failed. Please contact support if you were charged." },
+          { status: 400 }
+        );
+      }
+
+      verifiedPaystackAmountPesewas = Number(verifyData.data.amount || 0);
+
+      // Fall back to Paystack's verified metadata (crucial after full-page redirects)
+      const meta = verifyData.data.metadata || {};
+      if (!bundleId && typeof meta.bundleId === "string") bundleId = meta.bundleId;
+      if (!phone && typeof meta.phone === "string") phone = meta.phone;
+      if (!agentId && typeof meta.agentId === "string" && meta.agentId) agentId = meta.agentId;
+    }
+
+    if (!bundleId || !phone) {
+      return NextResponse.json({ message: "Bundle ID and phone number are required" }, { status: 400 });
     }
 
     const sanitizedPhone = phone.replace(/\D/g, "");
     const ghPhoneRegex = /^(02|05)\d{8}$/;
     if (!ghPhoneRegex.test(sanitizedPhone)) {
-        return NextResponse.json({ message: "Invalid Ghanaian phone number" }, { status: 400 });
-    }
-    
-    const _verifyData: any = null;
-
-    if (paymentMethod === "MOOLRE") {
-        // TODO: Implement Moolre transaction verification API call if available
-        // For now, we trust the client widget's success callback,
-        // but robust implementations should verify via Moolre API or Webhook.
+      return NextResponse.json({ message: "Invalid Ghanaian phone number" }, { status: 400 });
     }
 
-    // Parallelize independent DB lookups — bundle + user role fetched simultaneously
-    const [bundle, dbUser] = await Promise.all([
+    // Parallelize independent DB lookups — bundle, user role, and optional agent custom price
+    const [bundle, dbUser, customAgentPrice] = await Promise.all([
       prisma.bundle.findUnique({ where: { id: bundleId } }),
       session
         ? prisma.user.findUnique({
             where: { id: (session.user as any).id },
             select: { role: true, agentExpiry: true }
+          })
+        : Promise.resolve(null),
+      agentId
+        ? prisma.agentBundlePrice.findUnique({
+            where: { agentId_bundleId: { agentId, bundleId } },
+            select: { customPrice: true }
           })
         : Promise.resolve(null),
     ]);
@@ -85,15 +139,32 @@ export async function POST(req: Request) {
     }
 
     const isOnAgentStore = !!agentId && agentId !== (session?.user as any)?.id;
-    const basePrice = (!isOnAgentStore && (liveRole === "AGENT" || liveRole === "ADMIN"))
-        ? Number(bundle.agentPrice)
-        : Number(bundle.userPrice);
-
-    // CRIT-6: Verify the paid amount matches the bundle price from the DB.
-    // If we had Moolre verifyData, we would check it here.
+    const isStorePurchase = !!agentId;
+    let basePrice: number;
+    if (isOnAgentStore) {
+      const storeBase = customAgentPrice ? Number(customAgentPrice.customPrice) : Number(bundle.userPrice);
+      basePrice = Number((storeBase + 0.1).toFixed(2));
+    } else if (liveRole === "AGENT" || liveRole === "ADMIN") {
+      basePrice = isStorePurchase
+        ? Number((Number(bundle.agentPrice) + 0.1).toFixed(2))
+        : Number(bundle.agentPrice);
+    } else {
+      basePrice = Number(bundle.userPrice);
+    }
 
     // Always use the DB price — never the client-supplied amount
     const finalAmount = basePrice;
+
+    // Verify Paystack paid amount matches the expected bundle price (1 pesewa tolerance for rounding)
+    if (paymentMethod === "PAYSTACK" && verifiedPaystackAmountPesewas !== null) {
+      const expectedPesewas = Math.round(finalAmount * 100);
+      if (verifiedPaystackAmountPesewas < expectedPesewas - 1) {
+        return NextResponse.json(
+          { message: "Paid amount is less than the bundle price." },
+          { status: 400 }
+        );
+      }
+    }
 
     const order = await prisma.$transaction(async (tx) => {
         if (paymentMethod === "WALLET") {
@@ -144,7 +215,7 @@ export async function POST(req: Request) {
                 // produce the same ref, and the DB unique constraint will reject the duplicate.
                 paymentRef: paymentMethod === "WALLET"
                   ? `WALLET-${(session!.user as any).id}-${bundle.id}-${Date.now()}`
-                  : paymentRef,
+                  : paymentRef.trim(),
                 paymentMethod,
                 agentId: agentId || null,
                 status: "PENDING",
@@ -213,6 +284,17 @@ export async function POST(req: Request) {
     return NextResponse.json(order, { status: 201 });
 
   } catch (error: any) {
+    // Handle race condition where Paystack webhook created the order concurrently
+    if (error?.code === "P2002") {
+      try {
+        const cloned = error?.meta?.target;
+        if (Array.isArray(cloned) && cloned.some((f: string) => f.includes("paystackRef") || f.includes("paymentRef"))) {
+          return NextResponse.json({ message: "Order already processed" }, { status: 200 });
+        }
+      } catch {
+        // fall through to 500
+      }
+    }
     console.error("Order error:", error);
     return NextResponse.json({ message: error.message || "Internal server error" }, { status: 500 });
   }

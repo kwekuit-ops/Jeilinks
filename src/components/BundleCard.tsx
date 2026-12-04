@@ -52,6 +52,7 @@ export function BundleCard({ bundle, agentId }: BundleCardProps) {
           paymentRef: paystackRef,
           amount: price,
           agentId: agentId || null,
+          paymentMethod: "PAYSTACK",
         }),
       });
 

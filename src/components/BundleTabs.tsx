@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BundleListItem } from "./BundleListItem";
 import { cn } from "@/lib/utils";
+import { toast } from "react-hot-toast";
 
 interface Bundle {
   id: string;
@@ -41,6 +42,41 @@ export function BundleTabs({ bundles, agentId }: { bundles: Bundle[], agentId?: 
     }
     return defaultTab;
   });
+
+  // Confirm Paystack redirect return even when BundleListItem starts collapsed after reload
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const trxref = params.get("trxref") || params.get("reference");
+    if (!trxref) return;
+
+    const url = new URL(window.location.href);
+    url.searchParams.delete("trxref");
+    url.searchParams.delete("reference");
+    window.history.replaceState({}, "", url.toString());
+
+    const toastId = toast.loading("Confirming your payment and placing order...");
+    fetch("/api/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        paymentRef: trxref,
+        paymentMethod: "PAYSTACK",
+        agentId: agentId || null,
+      }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          toast.success("Payment verified! Your data bundle order is being processed.", { id: toastId });
+        } else {
+          toast.error(data.message || "Could not verify payment. Please check your orders.", { id: toastId });
+        }
+      })
+      .catch(() => {
+        toast.error("Network error confirming order. Please check your dashboard.", { id: toastId });
+      });
+  }, [agentId]);
 
   const filteredBundles = bundles.filter((b) => activeTab && b.network.toLowerCase() === activeTab.toLowerCase());
 

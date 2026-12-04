@@ -162,6 +162,7 @@ export function BundleListItem({ bundle, agentId }: BundleListItemProps) {
           paymentRef: reference.reference,
           amount: price,
           agentId: agentId || null,
+          paymentMethod: "PAYSTACK",
         }),
       });
 

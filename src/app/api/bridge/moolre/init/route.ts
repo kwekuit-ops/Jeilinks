@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 export async function POST(req: NextRequest) {
   try {
     const secret = req.headers.get("x-bridge-secret");
-    if (secret !== process.env.JELBOOST_BRIDGE_SECRET) {
+    const expectedSecret = process.env.JELBOOST_BRIDGE_SECRET;
+    if (!expectedSecret || secret !== expectedSecret) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 

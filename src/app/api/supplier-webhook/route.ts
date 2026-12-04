@@ -8,7 +8,8 @@ import { sendPushNotification } from "@/lib/notifications";
 export async function POST(req: Request) {
   const secret = req.headers.get("x-webhook-secret");
   
-  if (secret !== process.env.SUPPLIER_WEBHOOK_SECRET) {
+  const expectedSecret = process.env.SUPPLIER_WEBHOOK_SECRET;
+  if (!expectedSecret || secret !== expectedSecret) {
     return new Response("Unauthorized", { status: 401 });
   }
 

@@ -81,22 +81,22 @@ export default async function AgentStorePage({ params }: { params: Promise<{ slu
       <section className="relative py-16 md:py-32 px-4 overflow-hidden bg-slate-900">
         {/* Animated background elements - Mesh Gradient */}
         <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
-            <div className="absolute top-[-10%] left-[-10%] w-[60%] h-[80%] bg-primary/20 rounded-full blur-[120px] animate-pulse" />
-          
-          <div className="flex flex-col items-center space-y-6">
-            <div className="flex flex-wrap justify-center gap-3">
-                <p className="inline-flex items-center space-x-2 bg-white/10 backdrop-blur-md px-5 py-2 rounded-full text-white text-xs md:text-sm font-black border border-white/10">
-                    <ShieldCheck className="h-4 w-4 text-primary" />
-                    <span className="uppercase tracking-widest">Verified Partner</span>
-                </p>
-                <div className="inline-flex items-center space-x-2 bg-emerald-500/10 backdrop-blur-md px-5 py-2 rounded-full text-emerald-400 text-xs md:text-sm font-black border border-emerald-500/20">
-                    <div className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
-                    <span className="uppercase tracking-widest">Active Now</span>
-                </div>
-            </div>
+          <div className="absolute top-[-10%] left-[-10%] w-[60%] h-[80%] bg-primary/20 rounded-full blur-[120px] animate-pulse" />
+        </div>
 
-            <StoreActions storeName={agent.name || "Agent"} storeSlug={slug} />
+        <div className="relative z-10 flex flex-col items-center space-y-6">
+          <div className="flex flex-wrap justify-center gap-3">
+              <p className="inline-flex items-center space-x-2 bg-white/10 backdrop-blur-md px-5 py-2 rounded-full text-white text-xs md:text-sm font-black border border-white/10">
+                  <ShieldCheck className="h-4 w-4 text-primary" />
+                  <span className="uppercase tracking-widest">Verified Partner</span>
+              </p>
+              <div className="inline-flex items-center space-x-2 bg-emerald-500/10 backdrop-blur-md px-5 py-2 rounded-full text-emerald-400 text-xs md:text-sm font-black border border-emerald-500/20">
+                  <div className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
+                  <span className="uppercase tracking-widest">Active Now</span>
+              </div>
           </div>
+
+          <StoreActions storeName={agent.name || "Agent"} storeSlug={slug} />
         </div>
       </section>
 
