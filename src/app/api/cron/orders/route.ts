@@ -14,19 +14,20 @@ export async function GET(req: Request) {
   }
 
   try {
-    const failedLookback = new Date(Date.now() - 48 * 60 * 60 * 1000); // last 48 hours
+    const failedLookback = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000); // last 7 days
 
-    // Track all PROCESSING orders plus recent FAILED orders (in case BrooksData re-processes or completes them)
+    // Track ONLY BROOKSDATA orders (PROCESSING + recent FAILED) newest-first
+    // so old FuzeServe/MySocialBooster orders never clog the 50-order batch.
     const pendingOrders = await prisma.order.findMany({
       where: {
+        supplierType: "BROOKSDATA",
         supplierOrderId: { not: null },
         OR: [
           { status: "PROCESSING" },
           { status: "FAILED", createdAt: { gte: failedLookback } },
         ],
       },
-      // FIFO ordering ensures oldest orders are resolved first.
-      orderBy: { createdAt: "asc" },
+      orderBy: { createdAt: "desc" },
       take: 50,
     });
 

@@ -11,10 +11,10 @@ export class BrooksDataProvider implements SupplierProvider {
     this.baseUrl = resolved.endsWith("/") ? resolved.slice(0, -1) : resolved;
   }
 
-  private async request(endpoint: string, options: RequestInit = {}) {
+  private async request(endpoint: string, options: RequestInit = {}, timeoutMs = 15000) {
     const url = `${this.baseUrl}${endpoint}`;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await fetch(url, {
@@ -74,13 +74,17 @@ export class BrooksDataProvider implements SupplierProvider {
     console.log(`BrooksData Request: POST /external/orders phone=${formattedPhone} package_id=${productId}`);
 
     try {
-      const data = await this.request("/external/orders", {
-        method: "POST",
-        body: JSON.stringify({
-          package_id: Number(productId),
-          customer_phone: formattedPhone,
-        }),
-      });
+      const data = await this.request(
+        "/external/orders",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            package_id: Number(productId),
+            customer_phone: formattedPhone,
+          }),
+        },
+        45000
+      );
 
       if (!data.success || !data.order) {
         return {
