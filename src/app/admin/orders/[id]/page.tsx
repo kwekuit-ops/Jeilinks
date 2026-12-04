@@ -78,7 +78,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
               </div>
             </div>
             
-            {(order.status === "PROCESSING" || order.status === "PENDING") && (
+            {(order.status === "PROCESSING" || order.status === "PENDING" || (order.status === "FAILED" && order.supplierOrderId)) && (
                 <div className="flex items-center space-x-4 relative z-10">
                     <RefreshOrderButton orderId={order.id} />
                 </div>

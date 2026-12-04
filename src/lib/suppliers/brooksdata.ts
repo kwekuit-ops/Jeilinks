@@ -153,10 +153,10 @@ export class BrooksDataProvider implements SupplierProvider {
    * "completed", "failed", "processing"
    */
   private normalizeStatus(raw: string): string {
-    const s = raw.toLowerCase();
-    if (["completed"].includes(s)) return "completed";
-    if (["failed", "cancelled"].includes(s)) return "failed";
-    if (["pending", "processing"].includes(s)) return "processing";
+    const s = raw.trim().toLowerCase();
+    if (["completed", "done", "delivered", "success", "successful"].includes(s)) return "completed";
+    if (["failed", "cancelled", "canceled", "rejected", "declined"].includes(s)) return "failed";
+    if (["pending", "processing", "in_progress", "in-progress", "queued", "sent"].includes(s)) return "processing";
     return s;
   }
 

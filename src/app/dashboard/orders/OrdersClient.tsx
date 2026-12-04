@@ -111,7 +111,7 @@ export default function UserOrdersClient({ initialOrders, currentUserId, adminWh
                     {new Date(order.createdAt).toLocaleString()}
                 </span>
                  <div className="flex items-center space-x-2">
-                    {(order.status === "PROCESSING" || order.status === "PENDING") && (
+                    {(order.status === "PROCESSING" || order.status === "PENDING" || (order.status === "FAILED" && order.supplierOrderId)) && (
                         <div className="flex items-center space-x-1 text-primary text-[10px] font-bold">
                             <RefreshOrderButton orderId={order.id} />
                             <span>Refresh</span>
@@ -212,7 +212,7 @@ export default function UserOrdersClient({ initialOrders, currentUserId, adminWh
                     </td>
                      <td className="px-6 py-5 text-right">
                         <div className="flex items-center justify-end space-x-2">
-                            {(order.status === "PROCESSING" || order.status === "PENDING") && (
+                            {(order.status === "PROCESSING" || order.status === "PENDING" || (order.status === "FAILED" && order.supplierOrderId)) && (
                                 <RefreshOrderButton orderId={order.id} />
                             )}
                             {order.status === "FAILED" && (

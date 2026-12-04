@@ -198,7 +198,7 @@ export function OrdersClient({ initialOrders }: { initialOrders: Order[] }) {
 
                   {/* Action Column */}
                   <div className="col-span-2 w-full flex md:justify-end items-center space-x-3">
-                     {(order.status === "PROCESSING" || order.status === "PENDING") && (
+                     {(order.status === "PROCESSING" || order.status === "PENDING" || (order.status === "FAILED" && order.supplierOrderId)) && (
                         <div className="relative group">
                              <RefreshOrderButton orderId={order.id} />
                              <span className="absolute -top-8 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-[8px] px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-all pointer-events-none whitespace-nowrap font-black">TRACK LIVE</span>

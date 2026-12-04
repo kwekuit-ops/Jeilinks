@@ -8,7 +8,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
-import { processOrderRefund } from "@/lib/orderUtils";
+import { processOrderRefund, recoverOrderFromFailed } from "@/lib/orderUtils";
 
 
 export async function changePassword(formData: any) {
@@ -76,13 +76,12 @@ export async function refreshOrderStatus(orderId: string) {
       return { success: false, error: "Unauthorized to refresh this order." };
     }
 
-    if (order.status === "COMPLETED" || order.status === "FAILED") {
-       return { success: true, status: order.status, message: `Order is already ${order.status.toLowerCase()}.` };
+    if (order.status === "COMPLETED") {
+       return { success: true, status: order.status, message: "Order is already completed." };
     }
 
     if (!order.supplierOrderId) {
       // If it doesn't have a supplier ID, it might have failed to send initially. 
-      // We could try to send it again here, but for now, let's just indicate it's stuck.
       return { success: false, error: "Supplier has not acknowledged this order yet. Please contact support if it persists." };
     }
 
@@ -92,9 +91,24 @@ export async function refreshOrderStatus(orderId: string) {
       const rawStatus = result.status || "";
       const newStatus = normalizeOrderStatus(rawStatus);
       
+      if (order.status === "FAILED" && (newStatus === "COMPLETED" || newStatus === "PROCESSING")) {
+        await recoverOrderFromFailed(order.id, newStatus, rawStatus);
+
+        revalidatePath("/dashboard");
+        revalidatePath("/dashboard/orders");
+        revalidatePath("/admin/orders");
+        revalidatePath(`/admin/orders/${order.id}`);
+        revalidatePath("/");
+        return { success: true, status: newStatus, message: `Order recovered and updated to ${newStatus.toLowerCase()}.` };
+      }
+
       if (newStatus !== order.status || rawStatus !== (order as any).supplierStatus) {
         if (newStatus === "FAILED") {
           await processOrderRefund(order.id, result.error || "Supplier failed the order");
+          await prisma.order.update({
+            where: { id: order.id },
+            data: { supplierStatus: rawStatus },
+          });
         } else {
           await prisma.order.update({
             where: { id: order.id },
@@ -113,6 +127,7 @@ export async function refreshOrderStatus(orderId: string) {
         revalidatePath("/dashboard");
         revalidatePath("/dashboard/orders");
         revalidatePath("/admin/orders");
+        revalidatePath(`/admin/orders/${order.id}`);
         revalidatePath("/");
         return { success: true, status: newStatus };
       }
