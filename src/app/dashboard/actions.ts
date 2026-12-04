@@ -86,15 +86,7 @@ export async function refreshOrderStatus(orderId: string) {
       return { success: false, error: "Supplier has not acknowledged this order yet. Please contact support if it persists." };
     }
 
-    let supplierType = order.supplierType;
-    if (!supplierType) {
-      const setting = await prisma.systemSetting.findUnique({
-        where: { key: "SUPPLIER_TYPE" }
-      });
-      supplierType = setting?.value || process.env.SUPPLIER_TYPE || "FUZESERVE";
-    }
-
-    const result = await trackOrderOnSupplier(order.supplierOrderId, supplierType);
+    const result = await trackOrderOnSupplier(order.supplierOrderId, "BROOKSDATA");
 
     if (result.success && result.status) {
       const rawStatus = result.status || "";

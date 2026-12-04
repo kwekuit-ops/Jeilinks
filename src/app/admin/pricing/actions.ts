@@ -7,27 +7,49 @@ import { getActiveSupplier } from "@/lib/suppliers";
 export async function savePricing(network: string, bundles: any[]) {
   try {
     for (const bundle of bundles) {
+      const supplierProductId = bundle.supplierProductId ? bundle.supplierProductId.toString() : null;
+      let savedBundleId: string;
+
       if (bundle.id) {
         // Update existing
-        await prisma.bundle.update({
+        const updated = await prisma.bundle.update({
           where: { id: bundle.id },
           data: {
             userPrice: parseFloat(bundle.userPrice),
             agentPrice: parseFloat(bundle.agentPrice),
-            supplierProductId: bundle.supplierProductId ? bundle.supplierProductId.toString() : null,
+            supplierProductId,
             isActive: bundle.isActive,
           },
         });
+        savedBundleId = updated.id;
       } else {
         // Create new
-        await prisma.bundle.create({
+        const created = await prisma.bundle.create({
           data: {
             network,
             size: bundle.size,
             userPrice: parseFloat(bundle.userPrice) || 0,
             agentPrice: parseFloat(bundle.agentPrice) || 0,
-            supplierProductId: bundle.supplierProductId ? bundle.supplierProductId.toString() : null,
+            supplierProductId,
             isActive: bundle.isActive,
+          },
+        });
+        savedBundleId = created.id;
+      }
+
+      if (supplierProductId) {
+        await prisma.supplierMapping.upsert({
+          where: {
+            bundleId_supplierType: {
+              bundleId: savedBundleId,
+              supplierType: "BROOKSDATA",
+            },
+          },
+          update: { supplierProductId },
+          create: {
+            bundleId: savedBundleId,
+            supplierType: "BROOKSDATA",
+            supplierProductId,
           },
         });
       }
@@ -41,10 +63,7 @@ export async function savePricing(network: string, bundles: any[]) {
 
 export async function syncSupplierProducts() {
   try {
-    const settingsList = await prisma.systemSetting.findMany();
-    const settings: Record<string, string> = {};
-    settingsList.forEach(s => settings[s.key] = s.value);
-    const activeSupplierType = settings["SUPPLIER_TYPE"] || "FUZESERVE";
+    const activeSupplierType = "BROOKSDATA";
 
     const supplier = await getActiveSupplier();
     const products = await supplier.fetchProducts();

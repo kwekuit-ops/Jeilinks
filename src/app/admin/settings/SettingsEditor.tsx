@@ -13,7 +13,10 @@ export function SettingsEditor({ initialSettings }: { initialSettings: Record<st
 
   const handleSave = async () => {
     setIsSaving(true);
-    const result = await saveSystemSettings(settings);
+    const result = await saveSystemSettings({
+      ...settings,
+      SUPPLIER_TYPE: "BROOKSDATA",
+    });
     if (result.success) {
       toast.success("API settings updated successfully!");
     } else {
@@ -94,47 +97,39 @@ export function SettingsEditor({ initialSettings }: { initialSettings: Record<st
       </div>
 
       <div className="glass p-8 rounded-3xl border border-border/50 shadow-sm space-y-6">
-        <div className="flex items-center space-x-3 text-primary mb-2">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center space-x-3 text-primary">
             <Globe className="h-5 w-5" />
-            <h2 className="text-xl font-bold font-outfit">Supplier Configuration</h2>
+            <h2 className="text-xl font-bold font-outfit">Supplier Configuration (BrooksData)</h2>
+          </div>
+          <span className="text-xs font-bold uppercase tracking-wider bg-primary/10 text-primary px-3 py-1 rounded-full">
+            BrooksData
+          </span>
         </div>
         
         <div className="space-y-4">
           <div className="space-y-2">
-            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">Active Supplier Provider</label>
-            <select 
-              value={settings["SUPPLIER_TYPE"] || "FUZESERVE"}
-              onChange={(e) => setSettings({...settings, SUPPLIER_TYPE: e.target.value})}
-              className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
-            >
-              <option value="BROOKSDATA">Brooks Data (Active)</option>
-              <option value="FUZESERVE">FuzeServe</option>
-              <option value="MYSOCIALBOOSTER">MySocialBooster</option>
-              <option value="VODAFONE_GH">Vodafone Direct (Coming Soon)</option>
-              <option value="MTN_MOMO">MTN MoMo API (Coming Soon)</option>
-            </select>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">{settings["SUPPLIER_TYPE"] || "FUZESERVE"} API Key</label>
+            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">BrooksData API Key</label>
             <input 
               type="password"
-              value={settings[`${settings["SUPPLIER_TYPE"] || "FUZESERVE"}_API_KEY`] || settings["SUPPLIER_API_KEY"] || ""}
-              onChange={(e) => setSettings({...settings, [`${settings["SUPPLIER_TYPE"] || "FUZESERVE"}_API_KEY`]: e.target.value})}
+              value={settings["BROOKSDATA_API_KEY"] || settings["SUPPLIER_API_KEY"] || ""}
+              onChange={(e) => setSettings({...settings, BROOKSDATA_API_KEY: e.target.value})}
               className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
-              placeholder="fzs_live_..."
+              placeholder="Enter your BrooksData API key"
             />
-            <p className="text-[10px] text-muted-foreground">Your secret key for the selected supplier.</p>
+            <p className="text-[10px] text-muted-foreground">Your secret API key for BrooksData.</p>
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">{settings["SUPPLIER_TYPE"] || "FUZESERVE"} API Base URL</label>
+            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">BrooksData API Base URL</label>
             <input 
               type="text"
-              value={settings[`${settings["SUPPLIER_TYPE"] || "FUZESERVE"}_API_BASE`] || settings["SUPPLIER_API_BASE"] || ""}
-              onChange={(e) => setSettings({...settings, [`${settings["SUPPLIER_TYPE"] || "FUZESERVE"}_API_BASE`]: e.target.value})}
+              value={settings["BROOKSDATA_API_BASE"] || settings["SUPPLIER_API_BASE"] || ""}
+              onChange={(e) => setSettings({...settings, BROOKSDATA_API_BASE: e.target.value})}
               className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+              placeholder="https://myspaceserver.com/api"
             />
+            <p className="text-[10px] text-muted-foreground">Leave blank to use default: https://myspaceserver.com/api</p>
           </div>
         </div>
       </div>

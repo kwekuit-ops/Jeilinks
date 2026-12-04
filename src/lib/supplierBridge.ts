@@ -1,88 +1,78 @@
-import { FuzeServeProvider } from "./suppliers/fuzeserve";
-import { MySocialBoosterProvider } from "./suppliers/mysocialbooster";
 import { BrooksDataProvider } from "./suppliers/brooksdata";
 import { SupplierProvider } from "./suppliers/types";
 import prisma from "@/lib/prisma";
 
+const ACTIVE_SUPPLIER_TYPE = "BROOKSDATA";
+
 /**
- * Returns the correct supplier instance for a given bundle.
- * Looks up the SupplierMapping table first. If no mapping exists,
- * falls back to the legacy supplierProductId + active SUPPLIER_TYPE setting.
+ * Returns the BrooksData supplier instance and product ID for a given bundle.
+ * Looks up the BROOKSDATA SupplierMapping first, then falls back to bundle.supplierProductId.
  */
 export async function getSupplierForBundle(bundleId: string): Promise<{
   supplier: SupplierProvider;
   supplierProductId: string;
   supplierType: string;
 }> {
-  // Fetch system settings from DB first so they are available for both mappings and fallbacks
-  const settingsList = await prisma.systemSetting.findMany();
+  const [settingsList, mapping] = await Promise.all([
+    prisma.systemSetting.findMany(),
+    prisma.supplierMapping.findFirst({
+      where: {
+        bundleId,
+        supplierType: ACTIVE_SUPPLIER_TYPE,
+      },
+    }),
+  ]);
+
   const settings: Record<string, string> = {};
   settingsList.forEach(s => settings[s.key] = s.value);
 
-  const activeSupplierType = (settings["SUPPLIER_TYPE"] || process.env.SUPPLIER_TYPE || "FUZESERVE").toUpperCase();
-
-  // 1. Check SupplierMapping table for an explicit per-bundle routing matching the active supplier type
-  let mapping = await prisma.supplierMapping.findFirst({
-    where: { 
-      bundleId,
-      supplierType: activeSupplierType
-    },
-  });
-
-  if (!mapping) {
-    mapping = await prisma.supplierMapping.findFirst({
-      where: { bundleId },
-    });
-  }
+  const supplier = buildSupplier(ACTIVE_SUPPLIER_TYPE, settings);
 
   if (mapping) {
-    const supplier = buildSupplier(mapping.supplierType, settings);
     return {
       supplier,
       supplierProductId: mapping.supplierProductId,
-      supplierType: mapping.supplierType,
+      supplierType: ACTIVE_SUPPLIER_TYPE,
     };
   }
 
-  // 2. Fallback: use the bundle's own supplierProductId + the global active supplier
+  // Fallback: use the bundle's own supplierProductId
   const bundle = await prisma.bundle.findUnique({
     where: { id: bundleId },
     select: { supplierProductId: true },
   });
 
-  const type = (settings["SUPPLIER_TYPE"] || process.env.SUPPLIER_TYPE || "FUZESERVE").toUpperCase();
-
   return {
-    supplier: buildSupplier(type, settings),
+    supplier,
     supplierProductId: bundle?.supplierProductId || "",
-    supplierType: type,
+    supplierType: ACTIVE_SUPPLIER_TYPE,
   };
 }
 
 /**
- * Instantiates a supplier provider by type name.
+ * Instantiates the BrooksData supplier provider.
  * Reads API credentials from settings (DB-first, then env fallback).
  */
-export function buildSupplier(type: string, settings: Record<string, string> = {}): SupplierProvider {
-  const upperType = (type || "").toUpperCase();
-  const apiKey = settings[`${upperType}_API_KEY`] || settings["SUPPLIER_API_KEY"] || process.env.SUPPLIER_API_KEY || "";
-  const apiBase = settings[`${upperType}_API_BASE`] || settings["SUPPLIER_API_BASE"] || process.env.SUPPLIER_API_BASE || "";
+export function buildSupplier(_type?: string, settings: Record<string, string> = {}): SupplierProvider {
+  const apiKey =
+    settings["BROOKSDATA_API_KEY"] ||
+    settings["SUPPLIER_API_KEY"] ||
+    process.env.BROOKSDATA_API_KEY ||
+    process.env.SUPPLIER_API_KEY ||
+    "";
+  const apiBase =
+    settings["BROOKSDATA_API_BASE"] ||
+    settings["SUPPLIER_API_BASE"] ||
+    process.env.BROOKSDATA_API_BASE ||
+    process.env.SUPPLIER_API_BASE ||
+    "";
 
-  switch (upperType) {
-    case "BROOKSDATA":
-      return new BrooksDataProvider(apiKey, apiBase);
-    case "FUZESERVE":
-      return new FuzeServeProvider(apiKey, apiBase);
-    case "MYSOCIALBOOSTER":
-      return new MySocialBoosterProvider(apiKey, apiBase);
-    default:
-      return new FuzeServeProvider(apiKey, apiBase);
-  }
+  return new BrooksDataProvider(apiKey, apiBase);
 }
 
 /**
- * Place an order on the correct supplier for a given bundle.
- * This is the main entry point used by the orders route.
+ * Place an order on BrooksData for a given bundle.
+ * This is the main entry point used by the orders and webhook routes.
  */
 export async function placeOrderOnSupplier(order: {
   bundleId: string;
@@ -107,19 +97,18 @@ export async function placeOrderOnSupplier(order: {
 }
 
 /**
- * Track an order on the correct supplier.
- * Uses the supplierType stored on the order to pick the right provider.
+ * Track an order on BrooksData.
  */
 export async function trackOrderOnSupplier(
   supplierOrderId: string,
-  supplierType: string
+  _supplierType?: string
 ): Promise<any> {
   try {
     const settingsList = await prisma.systemSetting.findMany();
     const settings: Record<string, string> = {};
     settingsList.forEach(s => settings[s.key] = s.value);
 
-    const supplier = buildSupplier(supplierType, settings);
+    const supplier = buildSupplier(ACTIVE_SUPPLIER_TYPE, settings);
     return await supplier.trackOrder(supplierOrderId);
   } catch (err: any) {
     return { success: false, error: err.message };

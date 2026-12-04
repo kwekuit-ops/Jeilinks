@@ -77,7 +77,7 @@ model SupplierMapping {
   id                String   @id @default(cuid())
   bundleId          String
   bundle            Bundle   @relation(fields: [bundleId], references: [id], onDelete: Cascade)
-  supplierType      String // e.g. "FUZESERVE", "MYSOCIALBOOSTER"
+  supplierType      String // "BROOKSDATA"
   supplierProductId String
   supplierPrice     Decimal?
   createdAt         DateTime @default(now())
@@ -97,7 +97,7 @@ model Order {
   paymentMethod   String   @default("MOOLRE")
   supplierOrderId String?
   supplierStatus  String?
-  supplierType    String?  // "FUZESERVE" | "MYSOCIALBOOSTER" — which supplier handled this order
+  supplierType    String?  // "BROOKSDATA" — supplier that handled this order
   agentId         String?
   commissionEarned Decimal @default(0)
   failureReason    String?

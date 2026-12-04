@@ -7,11 +7,7 @@ async function main() {
 
   const bundles = await prisma.bundle.findMany();
   
-  // Get active supplier from settings
-  const settings = await prisma.systemSetting.findMany();
-  const settingsMap = Object.fromEntries(settings.map(s => [s.key, s.value]));
-  
-  const activeSupplier = settingsMap["SUPPLIER_TYPE"] || "FUZESERVE";
+  const activeSupplier = "BROOKSDATA";
   
   console.log(`📡 Active Supplier: ${activeSupplier}`);
 

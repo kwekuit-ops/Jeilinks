@@ -5,9 +5,14 @@ import { revalidatePath } from "next/cache";
 
 export async function saveSystemSettings(settings: Record<string, string>) {
   try {
+    const normalizedSettings: Record<string, string> = {
+      ...settings,
+      SUPPLIER_TYPE: "BROOKSDATA",
+    };
+
     // Run all upserts in parallel instead of one-by-one
     await Promise.all(
-      Object.entries(settings).map(([key, value]) =>
+      Object.entries(normalizedSettings).map(([key, value]) =>
         prisma.systemSetting.upsert({
           where: { key },
           update: { value },
@@ -16,17 +21,12 @@ export async function saveSystemSettings(settings: Record<string, string>) {
       )
     );
 
-    // Trigger Switch: If supplier type was changed, update all bundle caches
-    if (settings["SUPPLIER_TYPE"]) {
-      const newType = settings["SUPPLIER_TYPE"];
-      
-      const mappings = await prisma.supplierMapping.findMany({
-        where: { supplierType: newType }
-      });
+    // Sync bundle caches from BrooksData mappings if any exist
+    const mappings = await prisma.supplierMapping.findMany({
+      where: { supplierType: "BROOKSDATA" }
+    });
 
-      // Clear old supplier IDs, then apply new mappings in parallel
-      await prisma.bundle.updateMany({ data: { supplierProductId: null } });
-
+    if (mappings.length > 0) {
       await Promise.all(
         mappings.map(mapping =>
           prisma.bundle.update({

@@ -254,7 +254,7 @@ export default async function DashboardPage() {
                     <AdminSupplierBalance />
                 </p>
                 <div className="mt-6 flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase text-orange-600/60">Live FuzeServe Balance</span>
+                    <span className="text-[10px] font-bold uppercase text-orange-600/60">Live BrooksData Balance</span>
                     <div className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
                 </div>
             </div>
