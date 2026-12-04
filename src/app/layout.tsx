@@ -16,6 +16,7 @@ import { Maintenance } from "@/components/Maintenance";
 import OneSignalInit from "@/components/OneSignalInit";
 import PWAInit from "@/components/PWAInit";
 import { AnnouncementPopup } from "@/components/AnnouncementPopup";
+import { PageTransitionLoader } from "@/components/PageTransitionLoader";
 
 export const metadata: Metadata = {
   title: "JEILINKS - Mobile Data Reseller",
@@ -72,6 +73,7 @@ export default async function RootLayout({
               )}
             </>
           )}
+          <PageTransitionLoader />
           <Toaster position="top-center" />
           <OneSignalInit appId={settings["NEXT_PUBLIC_ONESIGNAL_APP_ID"] || ""} />
           <PWAInit />
