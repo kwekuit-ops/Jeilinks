@@ -6,7 +6,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
-import { getSupplierForBundle, placeOrderOnSupplier } from "@/lib/supplierBridge";
+import { getSupplierForBundle } from "@/lib/supplierBridge";
 import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
 
@@ -327,6 +327,16 @@ export async function retryOrder(orderId: string, debitOption: "CUSTOMER" | "ADM
       }
     }
 
+    // Resolve supplier configuration BEFORE debiting any wallet
+    const { supplier, supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(order.bundleId);
+    const effectiveProductId = resolvedProductId || order.bundle.supplierProductId;
+
+    if (!effectiveProductId) {
+      return { success: false, error: "Bundle missing supplier product ID configuration" };
+    }
+
+    const retryTimestamp = Date.now();
+
     // Run order status update and wallet deduction in a transaction
     await prisma.$transaction(async (tx) => {
       await tx.order.update({
@@ -349,7 +359,7 @@ export async function retryOrder(orderId: string, debitOption: "CUSTOMER" | "ADM
             userId: adminId,
             amount: order.amount,
             type: "DEBIT",
-            reference: `RETRY-DEBIT-${order.id}`,
+            reference: `RETRY-DEBIT-${order.id}-${retryTimestamp}`,
             description: `Replace/retry failed order #${order.id.substring(0, 8)} (Admin funded)`
           }
         });
@@ -364,33 +374,18 @@ export async function retryOrder(orderId: string, debitOption: "CUSTOMER" | "ADM
             userId: order.userId,
             amount: order.amount,
             type: "DEBIT",
-            reference: `RETRY-DEBIT-${order.id}`,
+            reference: `RETRY-DEBIT-${order.id}-${retryTimestamp}`,
             description: `Re-debit for replaced order #${order.id.substring(0, 8)} after retry`
           }
         });
       }
     });
 
-    const { supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(order.bundleId);
-    const effectiveProductId = resolvedProductId || order.bundle.supplierProductId;
-
-    if (!effectiveProductId) {
-      await prisma.order.update({
-        where: { id: orderId },
-        data: {
-          status: "FAILED",
-          failureReason: "No supplier product ID configured for retry"
-        }
-      });
-      return { success: false, error: "Bundle missing supplier product ID configuration" };
-    }
-
-    const supplierRes = await placeOrderOnSupplier({
-      bundleId: order.bundleId,
-      supplierProductId: effectiveProductId,
-      phone: order.phone,
-      reference: order.id
-    });
+    const supplierRes = await supplier.placeOrder(
+      effectiveProductId,
+      order.phone,
+      order.id
+    );
 
     if (supplierRes.success) {
       const res = supplierRes as any;
@@ -417,13 +412,44 @@ export async function retryOrder(orderId: string, debitOption: "CUSTOMER" | "ADM
       revalidatePath("/dashboard/orders");
       return { success: true, message: `Order replaced successfully! Supplier ID: ${supplierOrderId}` };
     } else {
-      await prisma.order.update({
-        where: { id: orderId },
-        data: {
-          status: "FAILED",
-          failureReason: supplierRes.error || "Retry failed at supplier"
+      // Revert order to FAILED and refund whichever wallet was debited for this retry
+      const debitedUserId =
+        debitOption === "ADMIN"
+          ? adminId
+          : debitOption === "CUSTOMER" && order.userId
+            ? order.userId
+            : null;
+
+      await prisma.$transaction(async (tx) => {
+        await tx.order.update({
+          where: { id: orderId },
+          data: {
+            status: "FAILED",
+            failureReason: supplierRes.error || "Retry failed at supplier"
+          }
+        });
+
+        if (debitedUserId) {
+          await tx.user.update({
+            where: { id: debitedUserId },
+            data: { balance: { increment: order.amount } }
+          });
+
+          await tx.walletTransaction.create({
+            data: {
+              userId: debitedUserId,
+              amount: order.amount,
+              type: "CREDIT",
+              reference: `RETRY-REFUND-${order.id}-${retryTimestamp}`,
+              description: `Auto-refund for failed retry of order #${order.id.substring(0, 8)}`
+            }
+          });
         }
       });
+
+      revalidatePath("/admin/orders");
+      revalidatePath(`/admin/orders/${orderId}`);
+      revalidatePath("/dashboard/orders");
       return { success: false, error: supplierRes.error || "Supplier rejected the retry request" };
     }
   } catch (error: any) {

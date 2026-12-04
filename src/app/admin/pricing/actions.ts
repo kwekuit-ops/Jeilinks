@@ -2,9 +2,16 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { getActiveSupplier } from "@/lib/suppliers";
 
 export async function savePricing(network: string, bundles: any[]) {
+  const session = await getServerSession(authOptions);
+  if (!session || (session.user as any).role !== "ADMIN") {
+    return { success: false, error: "Unauthorized" };
+  }
+
   try {
     for (const bundle of bundles) {
       const supplierProductId = bundle.supplierProductId ? bundle.supplierProductId.toString() : null;
@@ -62,6 +69,11 @@ export async function savePricing(network: string, bundles: any[]) {
 }
 
 export async function syncSupplierProducts() {
+  const session = await getServerSession(authOptions);
+  if (!session || (session.user as any).role !== "ADMIN") {
+    return { success: false, error: "Unauthorized" };
+  }
+
   try {
     const activeSupplierType = "BROOKSDATA";
 

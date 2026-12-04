@@ -8,7 +8,7 @@ import { Footer } from "@/components/Footer";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { BottomNav } from "@/components/BottomNav";
 import { Toaster } from "react-hot-toast";
-import { getSystemSettings } from "@/app/admin/settings/actions";
+import { getSystemSettings } from "@/lib/settings";
 import { headers } from "next/headers";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";

@@ -13,6 +13,10 @@ export async function POST(req: Request) {
   try {
     const { reference } = await req.json();
 
+    if (typeof reference !== "string" || !reference.trim()) {
+      return NextResponse.json({ message: "Payment reference is required" }, { status: 400 });
+    }
+
     // 1. Verify Paystack Payment
     // C3 FIX: Read from DB setting first (same as orders route), then env fallback.
     // This ensures Paystack key rotations via the Admin Settings UI take effect immediately.
@@ -24,7 +28,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Payment configuration error" }, { status: 500 });
     }
 
-    const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${reference}`, {
+    const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
       headers: {
         Authorization: `Bearer ${paystackSecret}`,
       },
@@ -34,9 +38,10 @@ export async function POST(req: Request) {
 
     // HIGH-5: Verify amount against the real subscription price from settings
     const agentFeeSetting = await prisma.systemSetting.findUnique({ where: { key: "AGENT_UPGRADE_FEE" } });
-    const expectedPesewas = agentFeeSetting ? Number(agentFeeSetting.value) * 100 : 1000; // fallback to GHS 10
+    const parsedFee = Number(agentFeeSetting?.value);
+    const expectedPesewas = Number.isFinite(parsedFee) && parsedFee > 0 ? parsedFee * 100 : 1000; // fallback to GHS 10
 
-    if (!verifyRes.ok || verifyData.data.status !== "success" || verifyData.data.amount < expectedPesewas) {
+    if (!verifyRes.ok || verifyData?.data?.status !== "success" || Number(verifyData?.data?.amount) < expectedPesewas) {
       return NextResponse.json({ message: "Payment verification failed" }, { status: 400 });
     }
 

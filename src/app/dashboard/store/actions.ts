@@ -47,6 +47,9 @@ export async function updateAgentStorePrice(bundleId: string, customPrice: numbe
     });
 
     if (!bundle) throw new Error("Bundle not found");
+    if (typeof customPrice !== "number" || !Number.isFinite(customPrice) || customPrice <= 0) {
+      throw new Error("Invalid price");
+    }
 
     // Prevent pricing below cost (agentPrice)
     if (customPrice < Number(bundle.agentPrice)) {

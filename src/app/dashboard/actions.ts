@@ -105,7 +105,7 @@ export async function refreshOrderStatus(orderId: string) {
             }
           });
 
-          if (newStatus === "COMPLETED" || newStatus === "PROCESSING") {
+          if (newStatus === "COMPLETED") {
             await processOrderCommission(order.id);
           }
         }

@@ -12,6 +12,11 @@ export async function GET(req: Request) {
   }
 
   try {
+    const session = await getServerSession(authOptions);
+    if (!session) {
+        return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+    }
+
     const order = await prisma.order.findFirst({
       where: {
         OR: [
@@ -28,12 +33,6 @@ export async function GET(req: Request) {
         bundle: true
       }
     });
-
-
-    const session = await getServerSession(authOptions);
-    if (!session) {
-        return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    }
 
     if (!order) {
       return NextResponse.json({ message: "Order not found" }, { status: 404 });

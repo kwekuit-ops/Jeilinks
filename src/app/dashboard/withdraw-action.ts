@@ -11,6 +11,10 @@ export async function requestWithdrawal(amount: number, phone: string, source: "
 
   const userId = (session.user as any).id;
 
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+    return { success: false, error: "Invalid withdrawal amount" };
+  }
+
   // Restriction: Store earnings (COMMISSION) can only be withdrawn on Fridays
   if (source === "COMMISSION") {
     const today = new Date().getDay(); // 0: Sunday, 1: Monday, ..., 5: Friday, 6: Saturday
@@ -81,7 +85,9 @@ export async function transferCommissionToWallet(amount: number) {
   
     const userId = (session.user as any).id;
   
-    if (amount <= 0) return { success: false, error: "Invalid amount" };
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+      return { success: false, error: "Invalid amount" };
+    }
   
     try {
       await prisma.$transaction(async (tx) => {

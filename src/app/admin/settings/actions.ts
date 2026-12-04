@@ -2,8 +2,15 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 
 export async function saveSystemSettings(settings: Record<string, string>) {
+  const session = await getServerSession(authOptions);
+  if (!session || (session.user as any).role !== "ADMIN") {
+    return { success: false, error: "Unauthorized" };
+  }
+
   try {
     const normalizedSettings: Record<string, string> = {
       ...settings,
@@ -48,20 +55,5 @@ export async function saveSystemSettings(settings: Record<string, string>) {
   } catch (error) {
     console.error("Save settings error:", error);
     return { success: false, error: "Failed to save system settings." };
-  }
-}
-
-
-export async function getSystemSettings() {
-  const { unstable_noStore } = await import("next/cache");
-  unstable_noStore();
-  try {
-    const settings = await prisma.systemSetting.findMany();
-    const map: Record<string, string> = {};
-    settings.forEach(s => map[s.key] = s.value);
-    return map;
-  } catch (error) {
-    console.error("Database connection error in getSystemSettings:", error);
-    return {};
   }
 }

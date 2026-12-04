@@ -12,7 +12,9 @@ export async function transferEarningsToWallet(amount: number) {
   const userId = (session.user as any).id;
 
   try {
-    if (amount <= 0) throw new Error("Invalid amount");
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+      throw new Error("Invalid amount");
+    }
 
     await prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({

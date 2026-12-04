@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import crypto from "crypto";
 import { sendPushNotification } from "@/lib/notifications";
 import { sendAgentWelcomeEmail } from "@/lib/email";
-import { placeOrderOnSupplier, getSupplierForBundle } from "@/lib/supplierBridge";
+import { getSupplierForBundle } from "@/lib/supplierBridge";
 import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
 import { processOrderRefund } from "@/lib/orderUtils";
@@ -172,16 +172,15 @@ export async function POST(req: Request) {
                 });
               }
 
-              const { supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(bundleId);
+              const { supplier, supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(bundleId);
               const effectiveProductId = resolvedProductId || bundle.supplierProductId;
 
               if (effectiveProductId) {
-                const supplierRes = await placeOrderOnSupplier({
-                  bundleId,
-                  supplierProductId: effectiveProductId,
-                  phone: sanitizedPhone,
-                  reference: order.id,
-                });
+                const supplierRes = await supplier.placeOrder(
+                  effectiveProductId,
+                  sanitizedPhone,
+                  order.id
+                );
 
                 if (supplierRes.success) {
                   const res = supplierRes as any;
@@ -201,6 +200,9 @@ export async function POST(req: Request) {
                   await prisma.order.update({ where: { id: order.id }, data: { supplierType } });
                   await processOrderRefund(order.id, supplierRes.error || "Supplier rejection");
                 }
+              } else {
+                console.error(`Order error: Bundle ${bundleId} missing supplierProductId`);
+                await processOrderRefund(order.id, "Bundle missing supplier product ID");
               }
             }
           }

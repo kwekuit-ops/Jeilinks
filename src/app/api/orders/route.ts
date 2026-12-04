@@ -29,6 +29,10 @@ export async function POST(req: Request) {
         }
     }
     
+    if (typeof bundleId !== "string" || !bundleId || typeof phone !== "string" || !phone) {
+        return NextResponse.json({ message: "Bundle ID and phone number are required" }, { status: 400 });
+    }
+
     const sanitizedPhone = phone.replace(/\D/g, "");
     const ghPhoneRegex = /^(02|05)\d{8}$/;
     if (!ghPhoneRegex.test(sanitizedPhone)) {
@@ -56,6 +60,15 @@ export async function POST(req: Request) {
 
     if (!bundle) {
       return NextResponse.json({ message: "Bundle not found" }, { status: 404 });
+    }
+
+    // Resolve supplier configuration BEFORE debiting wallet or creating an order
+    const { supplier, supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(bundle.id);
+    const effectiveProductId = resolvedProductId || bundle.supplierProductId;
+
+    if (!effectiveProductId) {
+      console.error("Order error: Bundle missing supplierProductId", bundle.id);
+      return NextResponse.json({ message: "This bundle is not correctly configured for automated delivery." }, { status: 400 });
     }
 
     // HIGH-2 + MED-2: Always re-fetch role from DB — JWT can be stale after demotion or expiry.
@@ -152,19 +165,7 @@ export async function POST(req: Request) {
     }
 
 
-    // H5 FIX: Reuse the already-resolved supplier from getSupplierForBundle rather than
-    // calling placeOrderOnSupplier (which internally calls getSupplierForBundle again,
-    // doubling the DB queries: 3-4 extra queries per order).
-    const { supplier, supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(bundle.id);
-    const effectiveProductId = resolvedProductId || bundle.supplierProductId;
-
-    if (!effectiveProductId) {
-        console.error("Order error: Bundle missing supplierProductId", bundle.id);
-        return NextResponse.json({ message: "This bundle is not correctly configured for automated delivery." }, { status: 400 });
-    }
-
-    // Call the supplier directly, bypassing the placeOrderOnSupplier wrapper
-    // (which would call getSupplierForBundle a second time)
+    // Call the already-resolved supplier directly
     const supplierRes = await supplier.placeOrder(
       effectiveProductId,
       sanitizedPhone,

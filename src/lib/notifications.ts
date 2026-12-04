@@ -1,4 +1,4 @@
-import { getSystemSettings } from "@/app/admin/settings/actions";
+import { getSystemSettings } from "@/lib/settings";
 
 export async function sendPushNotification({
   userId,

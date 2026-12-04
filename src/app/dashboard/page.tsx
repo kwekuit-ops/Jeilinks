@@ -11,7 +11,7 @@ import { TopUpButton } from "./TopUpButton";
 import { WithdrawButton } from "./WithdrawButton";
 import { TransferButton } from "./TransferButton";
 import { RefreshOrderButton } from "@/components/RefreshOrderButton";
-import { getSystemSettings } from "../admin/settings/actions";
+import { getSystemSettings } from "@/lib/settings";
 import { SecuritySettings } from "./SecuritySettings";
 import { AdminSupplierBalance } from "@/components/AdminStatsLoader";
 import { AutoRefreshToggle } from "@/components/AutoRefreshToggle";

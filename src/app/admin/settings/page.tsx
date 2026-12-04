@@ -1,4 +1,4 @@
-import { getSystemSettings } from "./actions";
+import { getSystemSettings } from "@/lib/settings";
 import { SettingsEditor } from "./SettingsEditor";
 
 export default async function AdminSettingsPage() {
