@@ -19,11 +19,15 @@ export default async function AgentStorePage({ params }: { params: Promise<{ slu
       name: true,
       phone: true,
       role: true,
+      agentExpiry: true,
       storeSlug: true
     }
   });
 
-  if (!agent || (agent.role !== "AGENT" && agent.role !== "ADMIN")) {
+  const isExpiredAgent =
+    agent?.role === "AGENT" && agent.agentExpiry && new Date() > new Date(agent.agentExpiry);
+
+  if (!agent || (agent.role !== "AGENT" && agent.role !== "ADMIN") || isExpiredAgent) {
     notFound();
   }
 

@@ -30,21 +30,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Unsupported payment method" }, { status: 400 });
     }
 
-    let bundleId = typeof rawBundleId === "string" ? rawBundleId : "";
+    let bundleId = typeof rawBundleId === "string" ? rawBundleId.trim() : "";
     let phone = typeof rawPhone === "string" ? rawPhone : "";
-    let agentId: string | null = typeof rawAgentId === "string" && rawAgentId ? rawAgentId : null;
+    let agentId: string | null = typeof rawAgentId === "string" && rawAgentId.trim() ? rawAgentId.trim() : null;
     let verifiedPaystackAmountPesewas: number | null = null;
+    let paystackCustomerEmail: string | null = null;
+    let paystackMetaUserId: string | null = null;
+    let trimmedPaymentRef: string | null = null;
 
     if (paymentMethod === "PAYSTACK") {
       if (typeof paymentRef !== "string" || !paymentRef.trim()) {
         return NextResponse.json({ message: "Payment reference is required" }, { status: 400 });
       }
 
-      const trimmedRef = paymentRef.trim();
+      trimmedPaymentRef = paymentRef.trim();
 
       // Idempotency check: if webhook or previous call already created the order, return it
       const existingOrder = await prisma.order.findUnique({
-        where: { paymentRef: trimmedRef },
+        where: { paymentRef: trimmedPaymentRef },
         include: { bundle: true },
       });
       if (existingOrder) {
@@ -53,7 +56,7 @@ export async function POST(req: Request) {
 
       // Prevent replaying a wallet TOPUP or agent UPGRADE payment reference as a bundle purchase
       const existingWalletTx = await prisma.walletTransaction.findUnique({
-        where: { reference: trimmedRef },
+        where: { reference: trimmedPaymentRef },
       });
       if (existingWalletTx) {
         return NextResponse.json(
@@ -74,7 +77,7 @@ export async function POST(req: Request) {
       }
 
       const verifyRes = await fetch(
-        `https://api.paystack.co/transaction/verify/${encodeURIComponent(trimmedRef)}`,
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(trimmedPaymentRef)}`,
         {
           headers: { Authorization: `Bearer ${paystackSecret}` },
         }
@@ -94,18 +97,21 @@ export async function POST(req: Request) {
       }
 
       verifiedPaystackAmountPesewas = Number(verifyData.data.amount || 0);
+      paystackCustomerEmail =
+        typeof verifyData.data.customer?.email === "string" ? verifyData.data.customer.email.trim() : null;
 
-      // Prefer Paystack's verified metadata (crucial after full-page redirects and prevents body tampering)
+      // Require verified BUNDLE_PURCHASE metadata from Paystack — never trust client body overrides
       const meta = verifyData.data.metadata || {};
-      if (meta.type && meta.type !== "BUNDLE_PURCHASE") {
+      if (meta.type !== "BUNDLE_PURCHASE") {
         return NextResponse.json(
           { message: "This payment reference is not valid for a bundle purchase." },
           { status: 400 }
         );
       }
-      if (typeof meta.bundleId === "string" && meta.bundleId) bundleId = meta.bundleId;
-      if (typeof meta.phone === "string" && meta.phone) phone = meta.phone;
-      if (typeof meta.agentId === "string" && meta.agentId) agentId = meta.agentId;
+      bundleId = typeof meta.bundleId === "string" ? meta.bundleId.trim() : "";
+      phone = typeof meta.phone === "string" ? meta.phone : "";
+      agentId = typeof meta.agentId === "string" && meta.agentId.trim() ? meta.agentId.trim() : null;
+      paystackMetaUserId = typeof meta.userId === "string" && meta.userId.trim() ? meta.userId.trim() : null;
     }
 
     if (!bundleId || !phone) {
@@ -118,18 +124,25 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Invalid Ghanaian phone number" }, { status: 400 });
     }
 
-    // Authoritative server-side price calculation (checks isActive, live role/expiry, and floors store customPrice at agentPrice)
+    const sessionUserId = session ? ((session.user as any).id as string) : null;
+    // If a logged-in agent returns from Paystack without session cookies, allow email-matched meta.userId
+    // (same check as the Paystack webhook) so legitimate wholesale payments are not falsely rejected.
+    const priceUserId = sessionUserId || (paymentMethod === "PAYSTACK" ? paystackMetaUserId : null);
+    const requireEmailMatch = !sessionUserId && paymentMethod === "PAYSTACK" ? paystackCustomerEmail : null;
+
+    // Authoritative server-side price calculation (checks isActive, live role/expiry, valid active agentId, and floors store customPrice at agentPrice)
     const resolvedPrice = await resolveBundlePrice({
       bundleId,
-      userId: session ? (session.user as any).id : null,
+      userId: priceUserId,
       agentId,
+      requireEmailMatch,
     });
 
     if ("error" in resolvedPrice) {
       return NextResponse.json({ message: resolvedPrice.error }, { status: resolvedPrice.status });
     }
 
-    const { bundle, expectedAmount: finalAmount, expectedPesewas } = resolvedPrice;
+    const { bundle, expectedAmount: finalAmount, expectedPesewas, verifiedUserId, verifiedAgentId } = resolvedPrice;
 
     // Resolve supplier configuration BEFORE debiting wallet or creating an order
     const { supplier, supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(bundle.id);
@@ -144,7 +157,7 @@ export async function POST(req: Request) {
     if (paymentMethod === "PAYSTACK" && verifiedPaystackAmountPesewas !== null) {
       if (!isAmountSufficient(verifiedPaystackAmountPesewas, expectedPesewas)) {
         console.error(
-          `🚨 [SECURITY] Orders API BLOCKED underpaid Paystack order! ref=${paymentRef}, paidPesewas=${verifiedPaystackAmountPesewas}, expectedPesewas=${expectedPesewas}, bundle=${bundle.network} ${bundle.size}`
+          `🚨 [SECURITY] Orders API BLOCKED underpaid Paystack order! ref=${trimmedPaymentRef}, paidPesewas=${verifiedPaystackAmountPesewas}, expectedPesewas=${expectedPesewas}, bundle=${bundle.network} ${bundle.size}`
         );
         return NextResponse.json(
           { message: "Paid amount is less than the bundle price." },
@@ -153,39 +166,46 @@ export async function POST(req: Request) {
       }
     }
 
+    const recordedAmount =
+      paymentMethod === "PAYSTACK" && verifiedPaystackAmountPesewas !== null
+        ? Number((verifiedPaystackAmountPesewas / 100).toFixed(2))
+        : finalAmount;
+
     const order = await prisma.$transaction(async (tx) => {
         if (paymentMethod === "WALLET") {
-            if (!session) {
+            if (!session || !sessionUserId) {
                 throw new Error("Unauthorized");
             }
-            const user = await tx.user.findUnique({
-                where: { id: (session.user as any).id },
-                select: { balance: true }
+
+            // Atomic conditional wallet debit: prevents concurrent requests from double-spending the same balance.
+            // Allows half a pesewa tolerance for legacy decimal rounding while ensuring balance can never go deeply negative.
+            const minRequired = Math.max(0, Number((finalAmount - 0.005).toFixed(4)));
+            const debited = await tx.user.updateMany({
+                where: {
+                    id: sessionUserId,
+                    balance: { gte: minRequired },
+                },
+                data: {
+                    balance: { decrement: finalAmount },
+                },
             });
 
-            // Use Decimal-safe comparison with small epsilon to avoid floating point rejection
-            const userBal = Number(user?.balance ?? 0);
-            const EPSILON = 0.005; // half a pesewa tolerance
-            if (!user || (userBal + EPSILON) < finalAmount) {
+            if (debited.count === 0) {
+                const user = await tx.user.findUnique({
+                    where: { id: sessionUserId },
+                    select: { balance: true }
+                });
+                const userBal = Number(user?.balance ?? 0);
                 console.warn(`Insufficient balance: User has ${user?.balance}, needs ${finalAmount}`);
                 throw new Error(`Insufficient wallet balance. You need GHS ${finalAmount.toFixed(2)} but have GHS ${userBal.toFixed(2)}`);
             }
 
-            // Wallet debit — deduct from user balance inside the transaction
-            await tx.user.update({
-                where: { id: (session.user as any).id },
-                data: { balance: { decrement: finalAmount } }
-            });
-
-            // M2/C2 FIX: Reference will be set post-order-creation to include orderId.
-            // For now, use a placeholder that is unique enough for the transaction debit.
-            // The final paystackRef on the Order record (below) includes the orderId.
             await tx.walletTransaction.create({
                 data: {
-                    userId: (session.user as any).id,
+                    userId: sessionUserId,
                     amount: finalAmount,
                     type: "DEBIT",
-                    reference: `WALLET-DEBIT-${(session.user as any).id}-${Date.now()}`,
+                    reference: `WALLET-DEBIT-${sessionUserId}-${Date.now()}`,
                     description: `Data Bundle Purchase - ${bundle.network} ${bundle.size}`
                 }
             });
@@ -193,18 +213,18 @@ export async function POST(req: Request) {
 
         return await tx.order.create({
             data: {
-                userId: session ? (session.user as any).id : null,
+                userId: paymentMethod === "WALLET" ? sessionUserId : verifiedUserId,
                 bundleId: bundle.id,
                 phone: sanitizedPhone,
-                amount: finalAmount,
+                amount: recordedAmount,
                 // C2/M2 FIX: For wallet orders, include userId in the ref to make it
                 // deterministic and collision-resistant. Two simultaneous taps will
                 // produce the same ref, and the DB unique constraint will reject the duplicate.
                 paymentRef: paymentMethod === "WALLET"
-                  ? `WALLET-${(session!.user as any).id}-${bundle.id}-${Date.now()}`
-                  : paymentRef.trim(),
+                  ? `WALLET-${sessionUserId}-${bundle.id}-${Date.now()}`
+                  : trimmedPaymentRef!,
                 paymentMethod,
-                agentId: agentId || null,
+                agentId: verifiedAgentId,
                 status: "PENDING",
             },
             include: {

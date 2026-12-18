@@ -1,5 +1,6 @@
 "use server";
 
+import crypto from "crypto";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -12,41 +13,35 @@ export async function transferEarningsToWallet(amount: number) {
   const userId = (session.user as any).id;
 
   try {
-    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0.01) {
       throw new Error("Invalid amount");
     }
 
+    const safeAmount = Number(amount.toFixed(2));
+
     await prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({
-        where: { id: userId },
-        select: { commissionBalance: true }
+      // Atomic conditional transfer prevents concurrent double-spends on commissionBalance
+      const moved = await tx.user.updateMany({
+        where: { id: userId, commissionBalance: { gte: safeAmount } },
+        data: {
+          commissionBalance: { decrement: safeAmount },
+          balance: { increment: safeAmount },
+        },
       });
 
-      if (!user || Number(user.commissionBalance) < amount) {
+      if (moved.count === 0) {
         throw new Error("Insufficient earnings balance");
       }
 
-      // 1. Deduct from earnings
-      await tx.user.update({
-        where: { id: userId },
-        data: { commissionBalance: { decrement: amount } }
-      });
-
-      // 2. Add to wallet balance
-      await tx.user.update({
-        where: { id: userId },
-        data: { balance: { increment: amount } }
-      });
-
-      // 3. Log transaction
+      // Log transaction
       await tx.walletTransaction.create({
-          data: {
-              userId,
-              amount,
-              type: "TOPUP",
-              reference: `TRANSFER-${Date.now()}`,
-              description: `Earnings transfer to main wallet`
-          }
+        data: {
+          userId,
+          amount: safeAmount,
+          type: "TOPUP",
+          reference: `TRANSFER-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`,
+          description: `Earnings transfer to main wallet`,
+        },
       });
     });
 

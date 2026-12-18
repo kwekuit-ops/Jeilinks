@@ -53,10 +53,11 @@ export default async function ShopPage() {
 
       const custom = customPrices.find(cp => cp.bundleId === bundle.id);
       if (custom) {
+        const flooredCustom = Math.max(Number(custom.customPrice), Number(bundle.agentPrice));
         return {
           ...bundle,
-          userPrice: Number(custom.customPrice) + 0.1,
-          agentPrice: baseAgentPrice
+          userPrice: Number((flooredCustom + 0.1).toFixed(2)),
+          agentPrice: Number(baseAgentPrice.toFixed(2))
         };
       }
       return {

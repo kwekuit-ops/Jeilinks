@@ -18,6 +18,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Payment reference is required" }, { status: 400 });
     }
 
+    const trimmedRef = reference.trim();
+    const userId = (session.user as any).id as string;
+
     // 1. Verify Paystack Payment
     // C3 FIX: Read from DB setting first (same as orders route), then env fallback.
     // This ensures Paystack key rotations via the Admin Settings UI take effect immediately.
@@ -29,21 +32,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Payment configuration error" }, { status: 500 });
     }
 
-    const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+    const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(trimmedRef)}`, {
       headers: {
         Authorization: `Bearer ${paystackSecret}`,
       },
     });
 
-    const verifyData = await verifyRes.json();
+    const verifyData = await verifyRes.json().catch(() => null);
 
-    // HIGH-5: Verify amount and currency against the real subscription price from settings
+    // Verify payment status, currency, amount, AND that metadata binds this ref to an UPGRADE for this user
     const { expectedPesewas } = await resolveAgentUpgradeFee();
     const currency = typeof verifyData?.data?.currency === "string" ? verifyData.data.currency.toUpperCase() : "GHS";
     const paidPesewas = Number(verifyData?.data?.amount || 0);
+    const meta = verifyData?.data?.metadata || {};
 
     if (
       !verifyRes.ok ||
+      !verifyData?.status ||
       verifyData?.data?.status !== "success" ||
       currency !== "GHS" ||
       !isAmountSufficient(paidPesewas, expectedPesewas)
@@ -51,10 +56,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Payment verification failed" }, { status: 400 });
     }
 
+    if (meta.type !== "UPGRADE" || meta.userId !== userId) {
+      console.error(
+        `🚨 [SECURITY] upgrade-agent rejected mismatched metadata! ref=${trimmedRef}, sessionUserId=${userId}, metaType=${meta.type}, metaUserId=${meta.userId}`
+      );
+      return NextResponse.json({ message: "This payment reference is not valid for your agent upgrade." }, { status: 400 });
+    }
+
     // 2. Check if reference already used (either as a wallet tx or as an order paymentRef)
     const [existingTx, existingOrder] = await Promise.all([
-      prisma.walletTransaction.findUnique({ where: { reference: reference.trim() } }),
-      prisma.order.findUnique({ where: { paymentRef: reference.trim() } }),
+      prisma.walletTransaction.findUnique({ where: { reference: trimmedRef } }),
+      prisma.order.findUnique({ where: { paymentRef: trimmedRef } }),
     ]);
 
     if (existingTx || existingOrder) {
@@ -62,7 +74,6 @@ export async function POST(req: Request) {
     }
 
     // 3. Update User Role
-    const userId = (session.user as any).id;
     const existingUser = await prisma.user.findUnique({ where: { id: userId } });
 
     // Compute new expiry (stack on top of existing if not yet expired)
@@ -82,9 +93,9 @@ export async function POST(req: Request) {
           prisma.walletTransaction.create({
             data: {
                 userId,
-                amount: verifyData.data.amount / 100,
+                amount: paidPesewas / 100,
                 type: "CREDIT",
-                reference: reference,
+                reference: trimmedRef,
                 description: "Agent Subscription Renewal"
             }
           })
@@ -109,9 +120,9 @@ export async function POST(req: Request) {
         await tx.walletTransaction.create({
             data: {
                 userId,
-                amount: verifyData.data.amount / 100,
+                amount: paidPesewas / 100,
                 type: "CREDIT",
-                reference: reference,
+                reference: trimmedRef,
                 description: "Agent Upgrade Fee"
             }
         });
@@ -120,7 +131,10 @@ export async function POST(req: Request) {
     });
 
     return NextResponse.json({ message: "Success", user }, { status: 200 });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "P2002") {
+      return NextResponse.json({ message: "Payment already processed" }, { status: 200 });
+    }
     console.error("Upgrade error:", error);
     return NextResponse.json({ message: "Internal server error" }, { status: 500 });
   }

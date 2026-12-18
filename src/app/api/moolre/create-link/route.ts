@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { resolveBundlePrice, resolveAgentUpgradeFee } from "@/lib/pricing";
+import { resolveBundlePrice, resolveAgentUpgradeFee, sanitizeRedirectUrl } from "@/lib/pricing";
 
 const GH_PHONE_REGEX = /^(02|05)\d{8}$/;
 
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     const sessionEmail = session?.user?.email?.trim() || null;
 
     const body = await req.json();
-    const { amount, email, externalRef, currency = "GHS", metadata, redirectUrl } = body;
+    const { amount, email, externalRef, metadata, redirectUrl } = body;
 
     if (!externalRef || typeof externalRef !== "string") {
       return NextResponse.json({ error: "Missing required payment reference" }, { status: 400 });
@@ -59,8 +59,8 @@ export async function POST(req: NextRequest) {
         type: "BUNDLE_PURCHASE",
         bundleId: resolved.bundle.id,
         phone: sanitizedPhone,
-        agentId,
-        userId: sessionUserId,
+        agentId: resolved.verifiedAgentId,
+        userId: resolved.verifiedUserId,
       };
     } else if (paymentType === "UPGRADE") {
       if (!sessionUserId) {
@@ -123,6 +123,7 @@ export async function POST(req: NextRequest) {
     }
 
     console.log(`[Moolre] Using ${sandboxMode ? "SANDBOX" : "LIVE"} mode`);
+    const safeRedirectUrl = sanitizeRedirectUrl(redirectUrl, req.nextUrl.origin);
 
     const res = await fetch(`${apiBase}/embed/link`, {
       method: "POST",
@@ -131,12 +132,12 @@ export async function POST(req: NextRequest) {
         type: 1,
         accountnumber: accountNumber,
         amount: authoritativeAmount,
-        currency,
+        currency: "GHS",
         email: effectiveEmail,
         description: "",
         metadata: sanitizedMetadata,
         externalref: externalRef.trim(),
-        redirect: redirectUrl,
+        redirect: safeRedirectUrl,
         mode: "payment",
         reusable: false,
       }),

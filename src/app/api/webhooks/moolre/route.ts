@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import crypto from "crypto";
 import { sendPushNotification } from "@/lib/notifications";
 import { sendAgentWelcomeEmail } from "@/lib/email";
 import { getSupplierForBundle } from "@/lib/supplierBridge";
 import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
 import { processOrderRefund } from "@/lib/orderUtils";
-import { resolveBundlePrice, resolveAgentUpgradeFee, isAmountSufficient } from "@/lib/pricing";
+import { resolveBundlePrice, resolveAgentUpgradeFee, isAmountSufficient, verifyHmacSignature } from "@/lib/pricing";
 
 
 export async function POST(req: Request) {
@@ -23,14 +22,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Configuration error" }, { status: 500 });
     }
 
-    // 2. Verify Signature
+    // 2. Verify Signature (constant-time)
     const signature = req.headers.get("x-moolre-signature") || req.headers.get("moolre-signature");
-    const hash = crypto
-      .createHmac("sha512", moolreSecret)
-      .update(body)
-      .digest("hex");
-
-    if (hash !== signature) {
+    if (!verifyHmacSignature(body, signature, moolreSecret, "sha512")) {
       console.warn("⚠️ Webhook Warning: Invalid Moolre signature");
       return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
     }
@@ -40,26 +34,27 @@ export async function POST(req: Request) {
     // 3. Handle Charge Success
     if (event.event === "charge.success") {
       const data = event.data;
-      const reference = data.reference;
+      const reference = typeof data.reference === "string" ? data.reference.trim() : "";
       const paidPesewas = Number(data.amount || 0);
       const amountGHS = paidPesewas / 100; // Assuming Moolre amounts are also in pesewas
       const currency = typeof data.currency === "string" ? data.currency.toUpperCase() : "GHS";
       const customerEmail = data.customer?.email || "guest@jeilinks.com";
       const metadata = data.metadata;
 
-      if (currency !== "GHS" || !Number.isFinite(paidPesewas) || paidPesewas <= 0) {
+      if (!reference || currency !== "GHS" || !Number.isFinite(paidPesewas) || paidPesewas <= 0) {
         console.error(`🚨 [SECURITY] Moolre webhook rejected invalid currency/amount for ref ${reference}: ${currency} ${paidPesewas}`);
         return NextResponse.json({ received: true, rejected: "invalid_payment" }, { status: 200 });
       }
 
       console.log(`✅ Webhook: Received successful payment ${reference} for ${customerEmail}`);
 
-      // Check if reference has already been processed (idempotency)
-      const existingTx = await prisma.walletTransaction.findUnique({
-        where: { reference }
-      });
+      // Check if reference has already been processed across WalletTransaction and Order tables
+      const [existingTx, existingOrderGlobal] = await Promise.all([
+        prisma.walletTransaction.findUnique({ where: { reference } }),
+        prisma.order.findUnique({ where: { paymentRef: reference } }),
+      ]);
 
-      if (existingTx) {
+      if (existingTx || existingOrderGlobal) {
         return NextResponse.json({ message: "Already processed" }, { status: 200 });
       }
 
@@ -160,25 +155,32 @@ export async function POST(req: Request) {
                 storeSlug = `${baseName}-${Math.floor(1000 + Math.random() * 9000)}`;
             }
 
-            await prisma.$transaction([
-              prisma.user.update({
-                where: { id: userId },
-                data: {
-                  role: "AGENT",
-                  storeSlug: storeSlug,
-                  agentExpiry: newExpiry
-                }
-              }),
-              prisma.walletTransaction.create({
-                data: {
-                  userId: userId,
-                  amount: amountGHS,
-                  type: "CREDIT",
-                  reference: reference,
-                  description: "Agent Upgrade (Webhook)"
-                }
-              })
-            ]);
+            try {
+              await prisma.$transaction([
+                prisma.user.update({
+                  where: { id: userId },
+                  data: {
+                    role: "AGENT",
+                    storeSlug: storeSlug,
+                    agentExpiry: newExpiry
+                  }
+                }),
+                prisma.walletTransaction.create({
+                  data: {
+                    userId: userId,
+                    amount: amountGHS,
+                    type: "CREDIT",
+                    reference: reference,
+                    description: "Agent Upgrade (Webhook)"
+                  }
+                })
+              ]);
+            } catch (upgradeErr: any) {
+              if (upgradeErr?.code === "P2002") {
+                return NextResponse.json({ received: true, message: "Already processed" }, { status: 200 });
+              }
+              throw upgradeErr;
+            }
 
             // Send welcome email with WhatsApp group link
             try {
@@ -249,13 +251,13 @@ export async function POST(req: Request) {
                 try {
                   order = await prisma.order.create({
                     data: {
-                      userId: typeof userId === "string" && userId ? userId : null,
+                      userId: resolved.verifiedUserId,
                       bundleId: bundle.id,
                       phone: sanitizedPhone,
                       amount: amountGHS,
                       paymentRef: reference,
                       paymentMethod: "MOOLRE",
-                      agentId: typeof agentId === "string" && agentId ? agentId : null,
+                      agentId: resolved.verifiedAgentId,
                       status: "PENDING",
                     },
                     include: {

@@ -1,20 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
+import { verifyHmacSignature } from "@/lib/pricing";
 
 export async function POST(req: NextRequest) {
   try {
     const bodyText = await req.text();
 
-    // 1. Verify Moolre Signature (to make sure it's really Moolre)
-    const signature = req.headers.get("x-moolre-signature") || req.headers.get("x-signature") || "";
-    if (process.env.MOOLRE_API_KEY && signature) {
-      const expected = crypto
-        .createHmac("sha256", process.env.MOOLRE_API_KEY)
-        .update(bodyText)
-        .digest("hex");
-      if (expected !== signature) {
-        return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
-      }
+    // 1. Require and verify Moolre Signature unconditionally (never allow unsigned requests)
+    const apiKey = process.env.MOOLRE_API_KEY;
+    if (!apiKey) {
+      console.error("[Bridge Webhook] MOOLRE_API_KEY is not configured");
+      return NextResponse.json({ error: "Configuration error" }, { status: 500 });
+    }
+
+    const signature = req.headers.get("x-moolre-signature") || req.headers.get("x-signature");
+    if (!verifyHmacSignature(bodyText, signature, apiKey, "sha256")) {
+      return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
     }
 
     // 2. Forward exactly as-is to Jelboost, using the Bridge Secret

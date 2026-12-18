@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { resolveBundlePrice, resolveAgentUpgradeFee } from "@/lib/pricing";
+import { resolveBundlePrice, resolveAgentUpgradeFee, sanitizeRedirectUrl } from "@/lib/pricing";
 
 const GH_PHONE_REGEX = /^(02|05)\d{8}$/;
 
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     const sessionEmail = session?.user?.email?.trim() || null;
 
     const body = await req.json();
-    const { amount, email, externalRef, currency = "GHS", metadata, redirectUrl } = body;
+    const { amount, email, externalRef, metadata, redirectUrl } = body;
 
     if (!externalRef || typeof externalRef !== "string") {
       return NextResponse.json({ error: "Missing required payment reference" }, { status: 400 });
@@ -60,8 +60,8 @@ export async function POST(req: NextRequest) {
         type: "BUNDLE_PURCHASE",
         bundleId: resolved.bundle.id,
         phone: sanitizedPhone,
-        agentId,
-        userId: sessionUserId,
+        agentId: resolved.verifiedAgentId,
+        userId: resolved.verifiedUserId,
       };
     } else if (paymentType === "UPGRADE") {
       if (!sessionUserId) {
@@ -107,6 +107,7 @@ export async function POST(req: NextRequest) {
 
     // Paystack amounts are in kobo/pesewas (smallest unit × 100)
     const amountInPesewas = Math.round(authoritativeAmount * 100);
+    const safeCallbackUrl = sanitizeRedirectUrl(redirectUrl, req.nextUrl.origin);
 
     const paystackRes = await fetch("https://api.paystack.co/transaction/initialize", {
       method: "POST",
@@ -117,9 +118,9 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify({
         email: effectiveEmail,
         amount: amountInPesewas,
-        currency,
+        currency: "GHS",
         reference: externalRef.trim(),
-        callback_url: redirectUrl || "https://jeilinks.site",
+        callback_url: safeCallbackUrl,
         metadata: sanitizedMetadata,
       }),
     });

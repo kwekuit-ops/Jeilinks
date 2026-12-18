@@ -1,5 +1,6 @@
 "use server";
 
+import crypto from "crypto";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -11,9 +12,11 @@ export async function requestWithdrawal(amount: number, phone: string, source: "
 
   const userId = (session.user as any).id;
 
-  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0.01) {
     return { success: false, error: "Invalid withdrawal amount" };
   }
+
+  const safeAmount = Number(amount.toFixed(2));
 
   // Restriction: Store earnings (COMMISSION) can only be withdrawn on Fridays
   if (source === "COMMISSION") {
@@ -25,32 +28,27 @@ export async function requestWithdrawal(amount: number, phone: string, source: "
 
   try {
     const result = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({
-        where: { id: userId },
-        select: { balance: true, commissionBalance: true }
-      });
+      // Atomic conditional debit prevents concurrent withdrawal double-spends
+      const debited =
+        source === "COMMISSION"
+          ? await tx.user.updateMany({
+              where: { id: userId, commissionBalance: { gte: safeAmount } },
+              data: { commissionBalance: { decrement: safeAmount } },
+            })
+          : await tx.user.updateMany({
+              where: { id: userId, balance: { gte: safeAmount } },
+              data: { balance: { decrement: safeAmount } },
+            });
 
-      if (!user) throw new Error("User not found");
-
-      const currentBalance = source === "COMMISSION" ? Number(user.commissionBalance) : Number(user.balance);
-
-      if (currentBalance < amount) {
+      if (debited.count === 0) {
         throw new Error(`Insufficient ${source === "COMMISSION" ? "earnings" : "wallet"} balance for withdrawal`);
       }
-
-      // Deduct from correct balance
-      await tx.user.update({
-        where: { id: userId },
-        data: source === "COMMISSION" 
-            ? { commissionBalance: { decrement: amount } }
-            : { balance: { decrement: amount } }
-      });
 
       // Create withdrawal request
       const wdl = await tx.withdrawal.create({
         data: {
           userId,
-          amount,
+          amount: safeAmount,
           phone,
           status: "PENDING"
         }
@@ -60,7 +58,7 @@ export async function requestWithdrawal(amount: number, phone: string, source: "
       await tx.walletTransaction.create({
           data: {
               userId,
-              amount,
+              amount: safeAmount,
               type: "DEBIT",
               reference: `WDL-REQ-${wdl.id}`,
               description: `Withdrawal request initiated to ${phone}`
@@ -85,38 +83,34 @@ export async function transferCommissionToWallet(amount: number) {
   
     const userId = (session.user as any).id;
   
-    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0.01) {
       return { success: false, error: "Invalid amount" };
     }
+
+    const safeAmount = Number(amount.toFixed(2));
   
     try {
       await prisma.$transaction(async (tx) => {
-        const user = await tx.user.findUnique({
-          where: { id: userId },
-          select: { commissionBalance: true }
-        });
-  
-        if (!user) throw new Error("User not found");
-        if (Number(user.commissionBalance) < amount) {
-          throw new Error("Insufficient earnings for transfer");
-        }
-  
-        // Move funds
-        await tx.user.update({
-          where: { id: userId },
+        // Atomic conditional move prevents concurrent double-transfers
+        const moved = await tx.user.updateMany({
+          where: { id: userId, commissionBalance: { gte: safeAmount } },
           data: {
-            commissionBalance: { decrement: amount },
-            balance: { increment: amount }
+            commissionBalance: { decrement: safeAmount },
+            balance: { increment: safeAmount }
           }
         });
+
+        if (moved.count === 0) {
+          throw new Error("Insufficient earnings for transfer");
+        }
   
         // Record log
         await tx.walletTransaction.create({
             data: {
                 userId,
-                amount,
+                amount: safeAmount,
                 type: "CREDIT",
-                reference: `XFER-${Date.now()}`,
+                reference: `XFER-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`,
                 description: `Transferred earnings to main wallet`
             }
         });

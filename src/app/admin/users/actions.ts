@@ -337,10 +337,10 @@ export async function retryOrder(orderId: string, debitOption: "CUSTOMER" | "ADM
 
     const retryTimestamp = Date.now();
 
-    // Run order status update and wallet deduction in a transaction
+    // Run order status update and wallet deduction atomically to prevent concurrent double-retries
     await prisma.$transaction(async (tx) => {
-      await tx.order.update({
-        where: { id: orderId },
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: "FAILED" },
         data: {
           status: "PROCESSING",
           failureReason: null,
@@ -348,11 +348,18 @@ export async function retryOrder(orderId: string, debitOption: "CUSTOMER" | "ADM
         }
       });
 
+      if (claimed.count === 0) {
+        throw new Error("Order is no longer in FAILED state (already retried)");
+      }
+
       if (debitOption === "ADMIN") {
-        await tx.user.update({
-          where: { id: adminId },
+        const debited = await tx.user.updateMany({
+          where: { id: adminId, balance: { gte: order.amount } },
           data: { balance: { decrement: order.amount } }
         });
+        if (debited.count === 0) {
+          throw new Error("Insufficient admin wallet balance for retry");
+        }
 
         await tx.walletTransaction.create({
           data: {
@@ -364,10 +371,13 @@ export async function retryOrder(orderId: string, debitOption: "CUSTOMER" | "ADM
           }
         });
       } else if (debitOption === "CUSTOMER" && order.userId) {
-        await tx.user.update({
-          where: { id: order.userId },
+        const debited = await tx.user.updateMany({
+          where: { id: order.userId, balance: { gte: order.amount } },
           data: { balance: { decrement: order.amount } }
         });
+        if (debited.count === 0) {
+          throw new Error("Insufficient customer wallet balance for retry");
+        }
 
         await tx.walletTransaction.create({
           data: {

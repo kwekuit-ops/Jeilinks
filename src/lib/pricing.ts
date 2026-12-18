@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import prisma from "@/lib/prisma";
 
 export interface ResolvedBundlePrice {
@@ -13,11 +14,13 @@ export interface ResolvedBundlePrice {
   expectedAmount: number;
   expectedPesewas: number;
   liveRole: string;
+  verifiedUserId: string | null;
+  verifiedAgentId: string | null;
 }
 
 /**
  * Authoritative server-side bundle price calculation.
- * Never trust client-supplied prices or unverified metadata roles.
+ * Never trust client-supplied prices, unverified metadata roles, or unverified agentIds.
  *
  * When called from a webhook (no authenticated session cookie), pass
  * `requireEmailMatch` so that a guest cannot spoof an AGENT/ADMIN userId
@@ -30,8 +33,9 @@ export async function resolveBundlePrice(params: {
   requireEmailMatch?: string | null;
 }): Promise<ResolvedBundlePrice | { error: string; status: number }> {
   const { bundleId, userId, agentId, requireEmailMatch } = params;
+  const cleanAgentId = typeof agentId === "string" && agentId.trim() ? agentId.trim() : null;
 
-  const [bundle, dbUser, customAgentPrice] = await Promise.all([
+  const [bundle, dbUser, dbAgent, customAgentPrice] = await Promise.all([
     prisma.bundle.findUnique({ where: { id: bundleId } }),
     userId
       ? prisma.user.findUnique({
@@ -39,9 +43,15 @@ export async function resolveBundlePrice(params: {
           select: { id: true, email: true, role: true, agentExpiry: true },
         })
       : Promise.resolve(null),
-    agentId
+    cleanAgentId
+      ? prisma.user.findUnique({
+          where: { id: cleanAgentId },
+          select: { id: true, role: true, agentExpiry: true },
+        })
+      : Promise.resolve(null),
+    cleanAgentId
       ? prisma.agentBundlePrice.findUnique({
-          where: { agentId_bundleId: { agentId, bundleId } },
+          where: { agentId_bundleId: { agentId: cleanAgentId, bundleId } },
           select: { customPrice: true },
         })
       : Promise.resolve(null),
@@ -82,8 +92,27 @@ export async function resolveBundlePrice(params: {
     }
   }
 
-  const isOnAgentStore = Boolean(agentId && agentId !== verifiedUserId);
-  const isStorePurchase = Boolean(agentId);
+  // Verify the store agent actually exists and holds an active AGENT or ADMIN role.
+  // Prevents regular users or expired agents from passing their own ID as `agentId`
+  // to collect commissions without an active agent subscription.
+  let verifiedAgentId: string | null = null;
+  if (dbAgent) {
+    if (dbAgent.role === "ADMIN") {
+      verifiedAgentId = dbAgent.id;
+    } else if (dbAgent.role === "AGENT") {
+      if (dbAgent.agentExpiry && new Date() > new Date(dbAgent.agentExpiry)) {
+        if (dbAgent.id !== verifiedUserId) {
+          await prisma.user.update({ where: { id: dbAgent.id }, data: { role: "USER" } });
+        }
+        verifiedAgentId = null;
+      } else {
+        verifiedAgentId = dbAgent.id;
+      }
+    }
+  }
+
+  const isOnAgentStore = Boolean(verifiedAgentId && verifiedAgentId !== verifiedUserId);
+  const isStorePurchase = Boolean(verifiedAgentId);
 
   let expectedAmount: number;
   if (isOnAgentStore) {
@@ -105,6 +134,8 @@ export async function resolveBundlePrice(params: {
     expectedAmount,
     expectedPesewas: Math.round(expectedAmount * 100),
     liveRole,
+    verifiedUserId,
+    verifiedAgentId,
   };
 }
 
@@ -137,4 +168,59 @@ export function isAmountSufficient(paidPesewas: number, expectedPesewas: number)
     expectedPesewas > 0 &&
     paidPesewas >= expectedPesewas - 1
   );
+}
+
+/**
+ * Constant-time HMAC hex signature check for payment webhooks.
+ */
+export function verifyHmacSignature(
+  payload: string,
+  signature: string | null | undefined,
+  secret: string,
+  algorithm: "sha512" | "sha256" = "sha512"
+): boolean {
+  if (!signature || !secret) return false;
+  const expected = crypto.createHmac(algorithm, secret).update(payload).digest("hex");
+  const actualBuf = Buffer.from(signature.trim().toLowerCase(), "utf8");
+  const expectedBuf = Buffer.from(expected.toLowerCase(), "utf8");
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+/**
+ * Validates payment callback redirect URLs to prevent open redirects to untrusted origins.
+ */
+export function sanitizeRedirectUrl(rawUrl: unknown, requestOrigin?: string): string {
+  const defaultUrl = process.env.NEXT_PUBLIC_APP_URL || "https://jeilinks.site";
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return defaultUrl;
+
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return defaultUrl;
+    }
+
+    const allowedOrigins = new Set<string>([
+      "https://jeilinks.site",
+      "https://www.jeilinks.site",
+    ]);
+
+    for (const envUrl of [process.env.NEXT_PUBLIC_APP_URL, process.env.NEXTAUTH_URL, requestOrigin]) {
+      if (envUrl) {
+        try {
+          allowedOrigins.add(new URL(envUrl).origin);
+        } catch {
+          // ignore malformed env URL
+        }
+      }
+    }
+
+    if (allowedOrigins.has(parsed.origin)) {
+      return parsed.toString();
+    }
+  } catch {
+    // malformed URL
+  }
+
+  return defaultUrl;
 }

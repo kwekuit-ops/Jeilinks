@@ -29,7 +29,17 @@ export async function updateWithdrawalStatus(id: string, status: "COMPLETED" | "
   const ref = `WDL-${id}-${status}`;
 
   await prisma.$transaction(async (tx) => {
-    if (status === "REJECTED" && withdrawal.status === "PENDING") {
+    // Atomically transition from PENDING so concurrent clicks cannot double-refund
+    const transitioned = await tx.withdrawal.updateMany({
+      where: { id, status: "PENDING" },
+      data: { status }
+    });
+
+    if (transitioned.count === 0) {
+      return;
+    }
+
+    if (status === "REJECTED") {
         // Return funds to user balance if rejected
         await tx.user.update({
           where: { id: withdrawal.userId },
@@ -45,7 +55,7 @@ export async function updateWithdrawalStatus(id: string, status: "COMPLETED" | "
                 description: `Withdrawal rejected - Refund`
             }
         });
-    } else if (status === "COMPLETED" && withdrawal.status === "PENDING") {
+    } else if (status === "COMPLETED") {
         // Record the debit transaction for the payout
         await tx.walletTransaction.create({
             data: {
@@ -57,11 +67,6 @@ export async function updateWithdrawalStatus(id: string, status: "COMPLETED" | "
             }
         });
     }
-
-    await tx.withdrawal.update({
-      where: { id },
-      data: { status }
-    });
   });
 
   revalidatePath("/admin/withdrawals");
