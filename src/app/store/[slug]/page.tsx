@@ -60,18 +60,20 @@ export default async function AgentStorePage({ params }: { params: Promise<{ slu
   // Apply custom prices and hidden fee, and sanitize for client component
   const customizedBundles = filteredBundles.map(bundle => {
       // Add hidden 0.1 service fee to base prices
-      const baseUserPrice = Number(bundle.userPrice) + 0.1;
       const baseAgentPrice = Number(bundle.agentPrice) + 0.1;
 
       const custom = customPrices.find(cp => cp.bundleId === bundle.id);
+      const effectiveStoreBase = custom
+        ? Math.max(Number(custom.customPrice), Number(bundle.agentPrice))
+        : Number(bundle.userPrice);
       
       return {
           id: bundle.id,
           network: bundle.network,
           size: bundle.size,
           isActive: bundle.isActive,
-          userPrice: custom ? Number(custom.customPrice) + 0.1 : baseUserPrice,
-          agentPrice: baseAgentPrice
+          userPrice: Number((effectiveStoreBase + 0.1).toFixed(2)),
+          agentPrice: Number(baseAgentPrice.toFixed(2))
       };
   });
 

@@ -1,13 +1,99 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
+import { resolveBundlePrice, resolveAgentUpgradeFee } from "@/lib/pricing";
+
+const GH_PHONE_REGEX = /^(02|05)\d{8}$/;
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getServerSession(authOptions);
+    const sessionUserId = (session?.user as { id?: string } | undefined)?.id || null;
+    const sessionEmail = session?.user?.email?.trim() || null;
+
     const body = await req.json();
     const { amount, email, externalRef, currency = "GHS", metadata, redirectUrl } = body;
 
-    if (!amount || !email || !externalRef) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    if (!externalRef || typeof externalRef !== "string") {
+      return NextResponse.json({ error: "Missing required payment reference" }, { status: 400 });
+    }
+
+    const effectiveEmail = sessionEmail || (typeof email === "string" ? email.trim() : "");
+    if (!effectiveEmail) {
+      return NextResponse.json({ error: "Missing required email" }, { status: 400 });
+    }
+
+    const paymentType = metadata?.type;
+    let authoritativeAmount: number;
+    let sanitizedMetadata: Record<string, any>;
+
+    if (paymentType === "BUNDLE_PURCHASE") {
+      const bundleId = typeof metadata?.bundleId === "string" ? metadata.bundleId.trim() : "";
+      const rawPhone = typeof metadata?.phone === "string" ? metadata.phone : "";
+      const sanitizedPhone = rawPhone.replace(/\D/g, "");
+      const agentId =
+        typeof metadata?.agentId === "string" && metadata.agentId.trim()
+          ? metadata.agentId.trim()
+          : null;
+
+      if (!bundleId || !GH_PHONE_REGEX.test(sanitizedPhone)) {
+        return NextResponse.json(
+          { error: "Valid bundle and Ghanaian phone number are required" },
+          { status: 400 }
+        );
+      }
+
+      const resolved = await resolveBundlePrice({
+        bundleId,
+        userId: sessionUserId,
+        agentId,
+      });
+
+      if ("error" in resolved) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
+      }
+
+      authoritativeAmount = resolved.expectedAmount;
+      sanitizedMetadata = {
+        type: "BUNDLE_PURCHASE",
+        bundleId: resolved.bundle.id,
+        phone: sanitizedPhone,
+        agentId,
+        userId: sessionUserId,
+      };
+    } else if (paymentType === "UPGRADE") {
+      if (!sessionUserId) {
+        return NextResponse.json({ error: "Please log in to upgrade your account" }, { status: 401 });
+      }
+
+      const { fee } = await resolveAgentUpgradeFee();
+      authoritativeAmount = fee;
+      sanitizedMetadata = {
+        type: "UPGRADE",
+        userId: sessionUserId,
+      };
+    } else if (paymentType === "TOPUP") {
+      if (!sessionUserId) {
+        return NextResponse.json({ error: "Please log in to top up your wallet" }, { status: 401 });
+      }
+
+      const parsedAmount = Number(amount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 1 || parsedAmount > 100000) {
+        return NextResponse.json(
+          { error: "Top-up amount must be between GHS 1 and GHS 100,000" },
+          { status: 400 }
+        );
+      }
+
+      authoritativeAmount = Number(parsedAmount.toFixed(2));
+      sanitizedMetadata = {
+        type: "TOPUP",
+        amount: authoritativeAmount,
+        userId: sessionUserId,
+      };
+    } else {
+      return NextResponse.json({ error: "Unsupported payment type" }, { status: 400 });
     }
 
     // Get credentials from DB
@@ -44,12 +130,12 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify({
         type: 1,
         accountnumber: accountNumber,
-        amount,
+        amount: authoritativeAmount,
         currency,
-        email,
+        email: effectiveEmail,
         description: "",
-        metadata: metadata || {},
-        externalref: externalRef,
+        metadata: sanitizedMetadata,
+        externalref: externalRef.trim(),
         redirect: redirectUrl,
         mode: "payment",
         reusable: false,

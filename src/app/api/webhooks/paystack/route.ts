@@ -7,6 +7,7 @@ import { getSupplierForBundle } from "@/lib/supplierBridge";
 import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
 import { processOrderRefund } from "@/lib/orderUtils";
+import { resolveBundlePrice, resolveAgentUpgradeFee, isAmountSufficient } from "@/lib/pricing";
 
 export async function POST(req: Request) {
   try {
@@ -37,9 +38,16 @@ export async function POST(req: Request) {
     if (event.event === "charge.success") {
       const data = event.data;
       const reference = data.reference;
-      const amountGHS = data.amount / 100; // Paystack sends in pesewas
+      const paidPesewas = Number(data.amount || 0);
+      const amountGHS = paidPesewas / 100; // Paystack sends in pesewas
+      const currency = typeof data.currency === "string" ? data.currency.toUpperCase() : "GHS";
       const customerEmail = data.customer?.email || "guest@jeilinks.com";
       const metadata = data.metadata;
+
+      if (currency !== "GHS" || !Number.isFinite(paidPesewas) || paidPesewas <= 0) {
+        console.error(`🚨 [SECURITY] Paystack webhook rejected invalid currency/amount for ref ${reference}: ${currency} ${paidPesewas}`);
+        return NextResponse.json({ received: true, rejected: "invalid_payment" }, { status: 200 });
+      }
 
       console.log(`✅ Webhook: Received successful payment ${reference} for ${customerEmail}`);
 
@@ -95,6 +103,14 @@ export async function POST(req: Request) {
 
       // --- UPGRADE ---
       } else if (metadata?.type === "UPGRADE") {
+        const { fee, expectedPesewas } = await resolveAgentUpgradeFee();
+        if (!isAmountSufficient(paidPesewas, expectedPesewas)) {
+          console.error(
+            `🚨 [SECURITY] Paystack webhook rejected underpaid UPGRADE: ref=${reference}, paid=GHS ${amountGHS}, expected=GHS ${fee}, email=${customerEmail}`
+          );
+          return NextResponse.json({ received: true, rejected: "insufficient_amount" }, { status: 200 });
+        }
+
         const userId = metadata.userId;
         if (userId) {
           const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -138,72 +154,98 @@ export async function POST(req: Request) {
           const { bundleId, phone, agentId, userId } = metadata;
 
           if (bundleId && phone) {
-            const bundle = await prisma.bundle.findUnique({ where: { id: bundleId } });
+            const sanitizedPhone = String(phone).replace(/\D/g, "");
+            const ghPhoneRegex = /^(02|05)\d{8}$/;
 
-            if (bundle) {
-              const sanitizedPhone = phone.replace(/\D/g, "");
-              const ghPhoneRegex = /^(02|05)\d{8}$/;
+            if (!ghPhoneRegex.test(sanitizedPhone)) {
+              console.error(`⚠️ Invalid phone ${sanitizedPhone} for ref ${reference}`);
+              return NextResponse.json({ received: true }, { status: 200 });
+            }
 
-              if (!ghPhoneRegex.test(sanitizedPhone)) {
-                console.error(`⚠️ Invalid phone ${sanitizedPhone} for ref ${reference}`);
-                return NextResponse.json({ received: true }, { status: 200 });
-              }
+            // CRITICAL SECURITY CHECK: Verify paid amount against authoritative DB bundle price
+            const resolved = await resolveBundlePrice({
+              bundleId: String(bundleId),
+              userId: typeof userId === "string" && userId ? userId : null,
+              agentId: typeof agentId === "string" && agentId ? agentId : null,
+              requireEmailMatch: customerEmail,
+            });
 
-              const order = await prisma.order.create({
+            if ("error" in resolved) {
+              console.error(`⚠️ Paystack webhook skipped ref ${reference}: ${resolved.error}`);
+              return NextResponse.json({ received: true, rejected: resolved.error }, { status: 200 });
+            }
+
+            if (!isAmountSufficient(paidPesewas, resolved.expectedPesewas)) {
+              console.error(
+                `🚨 [SECURITY] Paystack webhook BLOCKED underpaid BUNDLE_PURCHASE! ref=${reference}, paid=GHS ${amountGHS}, expected=GHS ${resolved.expectedAmount}, bundle=${resolved.bundle.network} ${resolved.bundle.size} (${resolved.bundle.id}), phone=${sanitizedPhone}, email=${customerEmail}`
+              );
+              return NextResponse.json({ received: true, rejected: "insufficient_amount" }, { status: 200 });
+            }
+
+            const bundle = resolved.bundle;
+
+            let order;
+            try {
+              order = await prisma.order.create({
                 data: {
-                  userId: userId || null,
-                  bundleId,
+                  userId: typeof userId === "string" && userId ? userId : null,
+                  bundleId: bundle.id,
                   phone: sanitizedPhone,
                   amount: amountGHS,
                   paymentRef: reference,
                   paymentMethod: "PAYSTACK",
-                  agentId: agentId || null,
+                  agentId: typeof agentId === "string" && agentId ? agentId : null,
                   status: "PENDING",
                 },
                 include: { bundle: true }
               });
-
-              if (order.userId) {
-                await sendPushNotification({
-                  userId: order.userId,
-                  title: "Order Placed 🚀",
-                  message: `Your order for ${bundle.size} ${bundle.network} data to ${sanitizedPhone} has been received.`,
-                  url: "/dashboard/orders"
-                });
+            } catch (createErr: any) {
+              if (createErr?.code === "P2002") {
+                return NextResponse.json({ received: true, message: "Already processed" }, { status: 200 });
               }
+              throw createErr;
+            }
 
-              const { supplier, supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(bundleId);
-              const effectiveProductId = resolvedProductId || bundle.supplierProductId;
+            if (order.userId) {
+              await sendPushNotification({
+                userId: order.userId,
+                title: "Order Placed 🚀",
+                message: `Your order for ${bundle.size} ${bundle.network} data to ${sanitizedPhone} has been received.`,
+                url: "/dashboard/orders"
+              });
+            }
 
-              if (effectiveProductId) {
-                const supplierRes = await supplier.placeOrder(
-                  effectiveProductId,
-                  sanitizedPhone,
-                  order.id
-                );
+            const { supplier, supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(bundle.id);
+            const effectiveProductId = resolvedProductId || bundle.supplierProductId;
 
-                if (supplierRes.success) {
-                  const res = supplierRes as any;
-                  const supplierOrderId = res.supplierOrderId || res.supplier_order_id;
-                  if (supplierOrderId) {
-                    const rawStatus = res.status || "PROCESSING";
-                    const normalizedStatus = normalizeOrderStatus(rawStatus);
-                    await prisma.order.update({
-                      where: { id: order.id },
-                      data: { status: normalizedStatus, supplierStatus: rawStatus, supplierOrderId, supplierType }
-                    });
-                    if (normalizedStatus === "COMPLETED") {
-                      await processOrderCommission(order.id);
-                    }
+            if (effectiveProductId) {
+              const supplierRes = await supplier.placeOrder(
+                effectiveProductId,
+                sanitizedPhone,
+                order.id
+              );
+
+              if (supplierRes.success) {
+                const res = supplierRes as any;
+                const supplierOrderId = res.supplierOrderId || res.supplier_order_id;
+                if (supplierOrderId) {
+                  const rawStatus = res.status || "PROCESSING";
+                  const normalizedStatus = normalizeOrderStatus(rawStatus);
+                  await prisma.order.update({
+                    where: { id: order.id },
+                    data: { status: normalizedStatus, supplierStatus: rawStatus, supplierOrderId, supplierType }
+                  });
+                  if (normalizedStatus === "COMPLETED") {
+                    await processOrderCommission(order.id);
                   }
-                } else {
-                  await prisma.order.update({ where: { id: order.id }, data: { supplierType } });
-                  await processOrderRefund(order.id, supplierRes.error || "Supplier rejection");
                 }
               } else {
-                console.error(`Order error: Bundle ${bundleId} missing supplierProductId`);
-                await processOrderRefund(order.id, "Bundle missing supplier product ID");
+                await prisma.order.update({ where: { id: order.id }, data: { supplierType } });
+                await processOrderRefund(order.id, supplierRes.error || "Supplier rejection");
               }
+            } else {
+              console.error(`Order error: Bundle ${bundle.id} missing supplierProductId`);
+              await processOrderRefund(order.id, "Bundle missing supplier product ID");
             }
           }
         }

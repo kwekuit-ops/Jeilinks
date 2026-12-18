@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { resolveAgentUpgradeFee, isAmountSufficient } from "@/lib/pricing";
 
 export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
@@ -36,21 +37,27 @@ export async function POST(req: Request) {
 
     const verifyData = await verifyRes.json();
 
-    // HIGH-5: Verify amount against the real subscription price from settings
-    const agentFeeSetting = await prisma.systemSetting.findUnique({ where: { key: "AGENT_UPGRADE_FEE" } });
-    const parsedFee = Number(agentFeeSetting?.value);
-    const expectedPesewas = Number.isFinite(parsedFee) && parsedFee > 0 ? parsedFee * 100 : 1000; // fallback to GHS 10
+    // HIGH-5: Verify amount and currency against the real subscription price from settings
+    const { expectedPesewas } = await resolveAgentUpgradeFee();
+    const currency = typeof verifyData?.data?.currency === "string" ? verifyData.data.currency.toUpperCase() : "GHS";
+    const paidPesewas = Number(verifyData?.data?.amount || 0);
 
-    if (!verifyRes.ok || verifyData?.data?.status !== "success" || Number(verifyData?.data?.amount) < expectedPesewas) {
+    if (
+      !verifyRes.ok ||
+      verifyData?.data?.status !== "success" ||
+      currency !== "GHS" ||
+      !isAmountSufficient(paidPesewas, expectedPesewas)
+    ) {
       return NextResponse.json({ message: "Payment verification failed" }, { status: 400 });
     }
 
-    // 2. Check if reference already used
-    const existingTx = await prisma.walletTransaction.findUnique({
-      where: { reference: reference }
-    });
+    // 2. Check if reference already used (either as a wallet tx or as an order paymentRef)
+    const [existingTx, existingOrder] = await Promise.all([
+      prisma.walletTransaction.findUnique({ where: { reference: reference.trim() } }),
+      prisma.order.findUnique({ where: { paymentRef: reference.trim() } }),
+    ]);
 
-    if (existingTx) {
+    if (existingTx || existingOrder) {
       return NextResponse.json({ message: "Payment already processed" }, { status: 400 });
     }
 

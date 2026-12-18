@@ -8,7 +8,7 @@ import { upgradeToAgent } from "./actions";
 import { ShieldCheck, Zap, TrendingUp, Store, ArrowRight } from "lucide-react";
 import PaystackButton from "@/components/PaystackButton";
 
-export default function BecomeAgentPage() {
+export default function BecomeAgentPage({ upgradeFee = 10 }: { upgradeFee?: number }) {
   const { data: session } = useSession();
   const router = useRouter();
   const [isProcessing, setIsProcessing] = useState(false);
@@ -137,7 +137,7 @@ export default function BecomeAgentPage() {
             <div className="space-y-2 mb-8">
                 <span className="text-xs font-black uppercase tracking-widest text-primary">Limited Time Offer</span>
                 <div className="flex items-center justify-center space-x-2">
-                    <span className="text-4xl font-black">GHS 10</span>
+                    <span className="text-4xl font-black">GHS {Number.isInteger(upgradeFee) ? upgradeFee : upgradeFee.toFixed(2)}</span>
                     <span className="text-muted-foreground line-through text-lg">GHS 50</span>
                 </div>
                 <p className="text-sm text-muted-foreground">Every 2 weeks (Subscription)</p>
@@ -145,7 +145,7 @@ export default function BecomeAgentPage() {
 
             <PaystackButton
               email={session?.user?.email || ""}
-              amount={10}
+              amount={upgradeFee}
               onSuccess={handleSuccess}
               onClose={() => toast.error("Payment cancelled")}
               disabled={isProcessing}

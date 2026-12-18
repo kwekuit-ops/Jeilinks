@@ -8,6 +8,7 @@ import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
 import { processOrderRefund } from "@/lib/orderUtils";
 import { sendPushNotification } from "@/lib/notifications";
+import { resolveBundlePrice, isAmountSufficient } from "@/lib/pricing";
 
 
 export async function POST(req: Request) {
@@ -50,6 +51,17 @@ export async function POST(req: Request) {
         return NextResponse.json(existingOrder, { status: 200 });
       }
 
+      // Prevent replaying a wallet TOPUP or agent UPGRADE payment reference as a bundle purchase
+      const existingWalletTx = await prisma.walletTransaction.findUnique({
+        where: { reference: trimmedRef },
+      });
+      if (existingWalletTx) {
+        return NextResponse.json(
+          { message: "This payment reference has already been used." },
+          { status: 400 }
+        );
+      }
+
       // Verify payment directly with Paystack before fulfilling any order
       const paystackSetting = await prisma.systemSetting.findUnique({
         where: { key: "PAYSTACK_SECRET_KEY" },
@@ -76,13 +88,24 @@ export async function POST(req: Request) {
         );
       }
 
+      const currency = typeof verifyData.data.currency === "string" ? verifyData.data.currency.toUpperCase() : "GHS";
+      if (currency !== "GHS") {
+        return NextResponse.json({ message: "Unsupported payment currency." }, { status: 400 });
+      }
+
       verifiedPaystackAmountPesewas = Number(verifyData.data.amount || 0);
 
-      // Fall back to Paystack's verified metadata (crucial after full-page redirects)
+      // Prefer Paystack's verified metadata (crucial after full-page redirects and prevents body tampering)
       const meta = verifyData.data.metadata || {};
-      if (!bundleId && typeof meta.bundleId === "string") bundleId = meta.bundleId;
-      if (!phone && typeof meta.phone === "string") phone = meta.phone;
-      if (!agentId && typeof meta.agentId === "string" && meta.agentId) agentId = meta.agentId;
+      if (meta.type && meta.type !== "BUNDLE_PURCHASE") {
+        return NextResponse.json(
+          { message: "This payment reference is not valid for a bundle purchase." },
+          { status: 400 }
+        );
+      }
+      if (typeof meta.bundleId === "string" && meta.bundleId) bundleId = meta.bundleId;
+      if (typeof meta.phone === "string" && meta.phone) phone = meta.phone;
+      if (typeof meta.agentId === "string" && meta.agentId) agentId = meta.agentId;
     }
 
     if (!bundleId || !phone) {
@@ -95,26 +118,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Invalid Ghanaian phone number" }, { status: 400 });
     }
 
-    // Parallelize independent DB lookups — bundle, user role, and optional agent custom price
-    const [bundle, dbUser, customAgentPrice] = await Promise.all([
-      prisma.bundle.findUnique({ where: { id: bundleId } }),
-      session
-        ? prisma.user.findUnique({
-            where: { id: (session.user as any).id },
-            select: { role: true, agentExpiry: true }
-          })
-        : Promise.resolve(null),
-      agentId
-        ? prisma.agentBundlePrice.findUnique({
-            where: { agentId_bundleId: { agentId, bundleId } },
-            select: { customPrice: true }
-          })
-        : Promise.resolve(null),
-    ]);
+    // Authoritative server-side price calculation (checks isActive, live role/expiry, and floors store customPrice at agentPrice)
+    const resolvedPrice = await resolveBundlePrice({
+      bundleId,
+      userId: session ? (session.user as any).id : null,
+      agentId,
+    });
 
-    if (!bundle) {
-      return NextResponse.json({ message: "Bundle not found" }, { status: 404 });
+    if ("error" in resolvedPrice) {
+      return NextResponse.json({ message: resolvedPrice.error }, { status: resolvedPrice.status });
     }
+
+    const { bundle, expectedAmount: finalAmount, expectedPesewas } = resolvedPrice;
 
     // Resolve supplier configuration BEFORE debiting wallet or creating an order
     const { supplier, supplierProductId: resolvedProductId, supplierType } = await getSupplierForBundle(bundle.id);
@@ -125,40 +140,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "This bundle is not correctly configured for automated delivery." }, { status: 400 });
     }
 
-    // HIGH-2 + MED-2: Always re-fetch role from DB — JWT can be stale after demotion or expiry.
-    // This also enforces agent subscription expiry at purchase time, not just at dashboard login.
-    let liveRole = "USER";
-    if (session && dbUser) {
-      // Auto-expire agents whose subscription has lapsed
-      if (dbUser.role === "AGENT" && dbUser.agentExpiry && new Date() > new Date(dbUser.agentExpiry)) {
-        await prisma.user.update({ where: { id: (session.user as any).id }, data: { role: "USER" } });
-        liveRole = "USER";
-      } else {
-        liveRole = dbUser.role;
-      }
-    }
-
-    const isOnAgentStore = !!agentId && agentId !== (session?.user as any)?.id;
-    const isStorePurchase = !!agentId;
-    let basePrice: number;
-    if (isOnAgentStore) {
-      const storeBase = customAgentPrice ? Number(customAgentPrice.customPrice) : Number(bundle.userPrice);
-      basePrice = Number((storeBase + 0.1).toFixed(2));
-    } else if (liveRole === "AGENT" || liveRole === "ADMIN") {
-      basePrice = isStorePurchase
-        ? Number((Number(bundle.agentPrice) + 0.1).toFixed(2))
-        : Number(bundle.agentPrice);
-    } else {
-      basePrice = Number(bundle.userPrice);
-    }
-
-    // Always use the DB price — never the client-supplied amount
-    const finalAmount = basePrice;
-
     // Verify Paystack paid amount matches the expected bundle price (1 pesewa tolerance for rounding)
     if (paymentMethod === "PAYSTACK" && verifiedPaystackAmountPesewas !== null) {
-      const expectedPesewas = Math.round(finalAmount * 100);
-      if (verifiedPaystackAmountPesewas < expectedPesewas - 1) {
+      if (!isAmountSufficient(verifiedPaystackAmountPesewas, expectedPesewas)) {
+        console.error(
+          `🚨 [SECURITY] Orders API BLOCKED underpaid Paystack order! ref=${paymentRef}, paidPesewas=${verifiedPaystackAmountPesewas}, expectedPesewas=${expectedPesewas}, bundle=${bundle.network} ${bundle.size}`
+        );
         return NextResponse.json(
           { message: "Paid amount is less than the bundle price." },
           { status: 400 }
