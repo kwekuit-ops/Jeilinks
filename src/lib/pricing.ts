@@ -188,6 +188,59 @@ export function verifyHmacSignature(
 }
 
 /**
+ * Constant-time equality comparison for shared webhook secrets.
+ */
+export function safeSecretEqual(provided: string | null | undefined, expected: string | null | undefined): boolean {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export interface CheckoutSignatureFields {
+  reference: string;
+  type: string;
+  bundleId?: string | null;
+  phone?: string | null;
+  agentId?: string | null;
+  userId?: string | null;
+}
+
+function buildCheckoutSignaturePayload(fields: CheckoutSignatureFields): string {
+  return [
+    fields.reference.trim(),
+    fields.type.trim(),
+    fields.bundleId ? fields.bundleId.trim() : "",
+    fields.phone ? fields.phone.replace(/\D/g, "") : "",
+    fields.agentId ? fields.agentId.trim() : "",
+    fields.userId ? fields.userId.trim() : "",
+  ].join("|");
+}
+
+/**
+ * Signs server-generated checkout metadata so forged client-side gateway checkouts
+ * (even if a public key leaks) cannot spoof userId/agentId or tamper with metadata.
+ */
+export function signCheckoutMetadata(secret: string, fields: CheckoutSignatureFields): string {
+  const payload = buildCheckoutSignaturePayload(fields);
+  return crypto.createHmac("sha256", secret).update(payload).digest("hex");
+}
+
+/**
+ * Verifies the checkout metadata HMAC signature in constant time.
+ */
+export function verifyCheckoutMetadataSignature(
+  secret: string,
+  signature: unknown,
+  fields: CheckoutSignatureFields
+): boolean {
+  if (typeof signature !== "string" || !signature.trim() || !secret) return false;
+  const payload = buildCheckoutSignaturePayload(fields);
+  return verifyHmacSignature(payload, signature, secret, "sha256");
+}
+
+/**
  * Validates payment callback redirect URLs to prevent open redirects to untrusted origins.
  */
 export function sanitizeRedirectUrl(rawUrl: unknown, requestOrigin?: string): string {

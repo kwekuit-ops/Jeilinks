@@ -3,7 +3,20 @@ import { Resend } from "resend";
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 const FROM_EMAIL = "JEI Links <no-reply@jeilinks.com>";
-const APP_URL = process.env.NEXT_PUBLIC_URL || "http://localhost:3001";
+const APP_URL =
+  process.env.NEXT_PUBLIC_APP_URL ||
+  process.env.NEXT_PUBLIC_URL ||
+  process.env.NEXTAUTH_URL ||
+  "https://jeilinks.site";
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 export async function sendPasswordResetEmail(to: string, token: string) {
   const resetLink = `${APP_URL}/reset-password?token=${token}`;
@@ -79,7 +92,12 @@ export async function sendAgentWelcomeEmail({
   storeSlug: string;
   whatsappGroupUrl: string;
 }) {
-  const storeUrl = `${APP_URL}/store/${storeSlug}`;
+  const safeName = escapeHtml(name || "Agent");
+  const safeStoreSlug = encodeURIComponent(storeSlug);
+  const storeUrl = `${APP_URL}/store/${safeStoreSlug}`;
+  const safeWhatsappUrl = whatsappGroupUrl && /^https?:\/\//i.test(whatsappGroupUrl)
+    ? escapeHtml(whatsappGroupUrl)
+    : "";
 
   await resend.emails.send({
     from: FROM_EMAIL,
@@ -107,7 +125,7 @@ export async function sendAgentWelcomeEmail({
                   <!-- Body -->
                   <tr>
                     <td style="padding:32px 40px;">
-                      <h1 style="margin:0 0 8px;font-size:24px;font-weight:900;color:#ffffff;">Welcome, ${name}! 🎉</h1>
+                      <h1 style="margin:0 0 8px;font-size:24px;font-weight:900;color:#ffffff;">Welcome, ${safeName}! 🎉</h1>
                       <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#888888;">
                         You are now an official <strong style="color:#6366f1;">JEILINKS Agent</strong>. Your wholesale pricing and branded store are live and ready to use.
                       </p>
@@ -119,12 +137,12 @@ export async function sendAgentWelcomeEmail({
                         <p style="margin:8px 0 0;font-size:12px;color:#555;">Share this link with your customers so they can order directly from you.</p>
                       </div>
 
-                      ${whatsappGroupUrl ? `
+                      ${safeWhatsappUrl ? `
                       <!-- WhatsApp Group -->
                       <div style="background:#0d1f17;border:1px solid #1a3a25;border-radius:12px;padding:20px;margin-bottom:24px;">
                         <p style="margin:0 0 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#25D366;">⚡ Important — Join the Agent Group</p>
                         <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#888888;">Get updates, tips, and priority support in our exclusive agents WhatsApp community.</p>
-                        <a href="${whatsappGroupUrl}"
+                        <a href="${safeWhatsappUrl}"
                            style="display:inline-block;background:#25D366;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;padding:14px 32px;border-radius:10px;">
                           Join WhatsApp Agent Group
                         </a>

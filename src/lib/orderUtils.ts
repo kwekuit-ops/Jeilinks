@@ -10,6 +10,23 @@ export async function processOrderRefund(orderId: string, reason: string) {
     return { success: false, message: "Order not found or already marked as failed" };
   }
 
+  // Atomically claim the transition to FAILED so concurrent callers cannot race on refund/reversal
+  const markedFailed = await prisma.order.updateMany({
+    where: {
+      id: order.id,
+      status: { not: "FAILED" }
+    },
+    data: {
+      status: "FAILED",
+      failureReason: reason,
+      commissionEarned: 0 // Clear commission earned on the order
+    }
+  });
+
+  if (markedFailed.count === 0) {
+    return { success: false, message: "Order already marked as failed" };
+  }
+
   // If a commission was earned on this order, reverse it from the agent's balance
   if (order.agentId && Number(order.commissionEarned) > 0) {
     const commission = Number(order.commissionEarned);
@@ -33,16 +50,6 @@ export async function processOrderRefund(orderId: string, reason: string) {
       console.error(`Failed to reverse commission for order ${order.id}:`, revErr);
     }
   }
-
-  // Update order status first to prevent double refund
-  await prisma.order.update({
-    where: { id: order.id },
-    data: { 
-      status: "FAILED",
-      failureReason: reason,
-      commissionEarned: 0 // Clear commission earned on the order
-    }
-  });
 
   // Automatically credit wallet on failure if the user has an account (is registered),
   // regardless of payment method (WALLET or MOOLRE). This enables them to self-retry via wallet.

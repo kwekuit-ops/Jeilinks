@@ -6,7 +6,7 @@ export async function POST(req: NextRequest) {
   try {
     const { token, password } = await req.json();
 
-    if (!token || !password) {
+    if (typeof token !== "string" || !token.trim() || typeof password !== "string" || !password) {
       return NextResponse.json(
         { error: "Token and password are required." },
         { status: 400 }
@@ -20,8 +20,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (password.length > 128) {
+      return NextResponse.json(
+        { error: "Password is too long." },
+        { status: 400 }
+      );
+    }
+
+    const trimmedToken = token.trim();
     const resetToken = await prisma.passwordResetToken.findUnique({
-      where: { token },
+      where: { token: trimmedToken },
     });
 
     if (!resetToken) {
@@ -32,7 +40,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (resetToken.expiresAt < new Date()) {
-      await prisma.passwordResetToken.delete({ where: { token } });
+      await prisma.passwordResetToken.deleteMany({ where: { token: trimmedToken } });
       return NextResponse.json(
         { error: "This reset link has expired. Please request a new one." },
         { status: 400 }
@@ -41,13 +49,26 @@ export async function POST(req: NextRequest) {
 
     const hashedPassword = await bcrypt.hash(password, 12);
 
-    await prisma.user.update({
-      where: { email: resetToken.email },
-      data: { password: hashedPassword },
+    // Atomically consume the reset token and update the password in one transaction
+    const consumed = await prisma.$transaction(async (tx) => {
+      const deleted = await tx.passwordResetToken.deleteMany({
+        where: { token: trimmedToken, expiresAt: { gte: new Date() } },
+      });
+      if (deleted.count === 0) return false;
+
+      await tx.user.update({
+        where: { email: resetToken.email },
+        data: { password: hashedPassword },
+      });
+      return true;
     });
 
-    // Delete the token so it can't be reused
-    await prisma.passwordResetToken.delete({ where: { token } });
+    if (!consumed) {
+      return NextResponse.json(
+        { error: "Invalid or expired reset link. Please request a new one." },
+        { status: 400 }
+      );
+    }
 
     return NextResponse.json({ message: "Password reset successfully." });
   } catch (error) {

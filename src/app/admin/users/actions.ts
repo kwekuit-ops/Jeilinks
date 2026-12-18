@@ -17,9 +17,15 @@ async function ensureAdmin() {
   }
 }
 
+const ALLOWED_USER_ROLES = new Set(["USER", "AGENT", "ADMIN"]);
+
 export async function updateUserRole(userId: string, newRole: string) {
   try {
     await ensureAdmin();
+
+    if (!ALLOWED_USER_ROLES.has(newRole)) {
+      return { success: false, error: "Invalid user role" };
+    }
     
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new Error("User not found");
@@ -87,18 +93,27 @@ export async function updateUserBalance(userId: string, amount: number) {
   try {
     await ensureAdmin();
 
-    const type = amount >= 0 ? "CREDIT" : "DEBIT";
-    const ref = `ADMIN-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount === 0) {
+      return { success: false, error: "Invalid balance adjustment amount" };
+    }
+
+    const safeAmount = Number(amount.toFixed(2));
+    if (safeAmount === 0) {
+      return { success: false, error: "Amount is too small" };
+    }
+
+    const type = safeAmount > 0 ? "CREDIT" : "DEBIT";
+    const ref = `ADMIN-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
 
     await prisma.$transaction([
       prisma.user.update({
         where: { id: userId },
-        data: { balance: { increment: amount } }
+        data: { balance: { increment: safeAmount } }
       }),
       prisma.walletTransaction.create({
         data: {
           userId,
-          amount: Math.abs(amount),
+          amount: Math.abs(safeAmount),
           type,
           reference: ref,
           description: `Admin manual ${type.toLowerCase()}`
@@ -200,36 +215,45 @@ export async function approveFailedTopup(id: string) {
     if (!record) return { success: false, error: "Record not found" };
     if (record.status !== "PENDING") return { success: false, error: "Already resolved" };
 
-    // Find the user — prefer the stored userId, fall back to email lookup
+    // Find the user — prefer the stored userId, fall back to case-normalized email lookup
     const user = record.userId
       ? await prisma.user.findUnique({ where: { id: record.userId } })
-      : await prisma.user.findUnique({ where: { email: record.email } });
+      : await prisma.user.findUnique({ where: { email: record.email.trim().toLowerCase() } });
 
     if (!user) return { success: false, error: "No matching user account found. Resolve manually." };
 
     const ref = `TOPUP-MANUAL-${record.reference}`;
     const amount = Number(record.amount);
-
-    // Check if this reference was already credited (idempotency guard)
-    const alreadyCredited = await prisma.walletTransaction.findFirst({
-      where: { reference: ref }
-    });
-    if (alreadyCredited) {
-      // Mark resolved and bail out
-      await prisma.failedTopup.update({
-        where: { id },
-        data: { status: "APPROVED", resolvedAt: new Date(), resolvedBy: adminId }
-      });
-      revalidatePath("/admin/wallet");
-      return { success: true };
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { success: false, error: "Invalid top-up amount" };
     }
 
-    await prisma.$transaction([
-      prisma.user.update({
+    // Atomically claim PENDING status and check BOTH the original gateway reference
+    // (in case a webhook retry already credited it) and the manual approval reference.
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.failedTopup.updateMany({
+        where: { id, status: "PENDING" },
+        data: { status: "APPROVED", resolvedAt: new Date(), resolvedBy: adminId, userId: user.id }
+      });
+
+      if (claimed.count === 0) {
+        throw new Error("Already resolved");
+      }
+
+      const alreadyCredited = await tx.walletTransaction.findFirst({
+        where: { reference: { in: [record.reference, ref] } }
+      });
+
+      if (alreadyCredited) {
+        return;
+      }
+
+      await tx.user.update({
         where: { id: user.id },
         data: { balance: { increment: amount } }
-      }),
-      prisma.walletTransaction.create({
+      });
+
+      await tx.walletTransaction.create({
         data: {
           userId: user.id,
           amount,
@@ -237,12 +261,8 @@ export async function approveFailedTopup(id: string) {
           reference: ref,
           description: `Manual top-up approval by admin (ref: ${record.reference})`
         }
-      }),
-      prisma.failedTopup.update({
-        where: { id },
-        data: { status: "APPROVED", resolvedAt: new Date(), resolvedBy: adminId, userId: user.id }
-      })
-    ]);
+      });
+    });
 
     revalidatePath("/admin/wallet");
     revalidatePath("/dashboard");

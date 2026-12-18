@@ -3,13 +3,14 @@ import prisma from "@/lib/prisma";
 import { processOrderCommission } from "@/lib/commissions";
 import { processOrderRefund } from "@/lib/orderUtils";
 import { sendPushNotification } from "@/lib/notifications";
+import { safeSecretEqual } from "@/lib/pricing";
 
 
 export async function POST(req: Request) {
   const secret = req.headers.get("x-webhook-secret");
   
   const expectedSecret = process.env.SUPPLIER_WEBHOOK_SECRET;
-  if (!expectedSecret || secret !== expectedSecret) {
+  if (!safeSecretEqual(secret, expectedSecret)) {
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -35,6 +36,11 @@ export async function POST(req: Request) {
     const existingOrder = await prisma.order.findUnique({ where: { id: reference } });
     if (!existingOrder) {
       return NextResponse.json({ message: "Order not found" }, { status: 404 });
+    }
+
+    // Never allow a late/out-of-order webhook to downgrade or refund an already-COMPLETED order
+    if (existingOrder.status === "COMPLETED") {
+      return NextResponse.json({ success: true, message: "Order already completed" });
     }
 
     if (newStatus === "FAILED") {

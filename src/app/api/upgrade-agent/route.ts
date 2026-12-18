@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { resolveAgentUpgradeFee, isAmountSufficient } from "@/lib/pricing";
+import { resolveAgentUpgradeFee, isAmountSufficient, verifyCheckoutMetadataSignature } from "@/lib/pricing";
 
 export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
@@ -61,6 +61,19 @@ export async function POST(req: Request) {
         `🚨 [SECURITY] upgrade-agent rejected mismatched metadata! ref=${trimmedRef}, sessionUserId=${userId}, metaType=${meta.type}, metaUserId=${meta.userId}`
       );
       return NextResponse.json({ message: "This payment reference is not valid for your agent upgrade." }, { status: 400 });
+    }
+
+    if (
+      typeof meta.sig === "string" &&
+      meta.sig.trim().length > 0 &&
+      !verifyCheckoutMetadataSignature(paystackSecret, meta.sig, {
+        reference: trimmedRef,
+        type: "UPGRADE",
+        userId,
+      })
+    ) {
+      console.error(`🚨 [SECURITY] upgrade-agent rejected tampered metadata signature! ref=${trimmedRef}`);
+      return NextResponse.json({ message: "Invalid payment metadata signature." }, { status: 400 });
     }
 
     // 2. Check if reference already used (either as a wallet tx or as an order paymentRef)

@@ -68,9 +68,18 @@ export const authOptions: NextAuthOptions = {
         try {
           const dbUser = await prisma.user.findUnique({
             where: { id: token.id as string },
-            select: { role: true }
+            select: { role: true, agentExpiry: true }
           });
-          (session.user as any).role = dbUser?.role ?? token.role;
+
+          if (dbUser?.role === "AGENT" && dbUser.agentExpiry && new Date() > new Date(dbUser.agentExpiry)) {
+            await prisma.user.update({
+              where: { id: token.id as string },
+              data: { role: "USER" }
+            });
+            (session.user as any).role = "USER";
+          } else {
+            (session.user as any).role = dbUser?.role ?? token.role;
+          }
         } catch {
           // Fallback to token role if DB is unavailable
           (session.user as any).role = token.role;

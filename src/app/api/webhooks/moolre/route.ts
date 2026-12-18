@@ -6,7 +6,7 @@ import { getSupplierForBundle } from "@/lib/supplierBridge";
 import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
 import { processOrderRefund } from "@/lib/orderUtils";
-import { resolveBundlePrice, resolveAgentUpgradeFee, isAmountSufficient, verifyHmacSignature } from "@/lib/pricing";
+import { resolveBundlePrice, resolveAgentUpgradeFee, isAmountSufficient, verifyHmacSignature, verifyCheckoutMetadataSignature } from "@/lib/pricing";
 
 
 export async function POST(req: Request) {
@@ -140,6 +140,19 @@ export async function POST(req: Request) {
         }
 
         const userId = metadata.userId;
+        if (
+          typeof metadata.sig === "string" &&
+          metadata.sig.trim().length > 0 &&
+          !verifyCheckoutMetadataSignature(moolreSecret, metadata.sig, {
+            reference,
+            type: "UPGRADE",
+            userId: typeof userId === "string" ? userId : null,
+          })
+        ) {
+          console.error(`🚨 [SECURITY] Moolre webhook rejected tampered UPGRADE signature: ref=${reference}`);
+          return NextResponse.json({ received: true, rejected: "invalid_metadata_signature" }, { status: 200 });
+        }
+
         if (userId) {
           const user = await prisma.user.findUnique({ where: { id: userId } });
           if (user) {
@@ -225,11 +238,31 @@ export async function POST(req: Request) {
                   return NextResponse.json({ received: true }, { status: 200 });
                 }
 
-                // CRITICAL SECURITY CHECK: Verify paid amount against authoritative DB bundle price
+                const rawAgentId = typeof agentId === "string" && agentId.trim() ? agentId.trim() : null;
+                const rawUserId = typeof userId === "string" && userId.trim() ? userId.trim() : null;
+                const hasMetaSig = typeof metadata.sig === "string" && metadata.sig.trim().length > 0;
+                const hasValidMetaSig =
+                  hasMetaSig &&
+                  verifyCheckoutMetadataSignature(moolreSecret, metadata.sig, {
+                    reference,
+                    type: "BUNDLE_PURCHASE",
+                    bundleId: String(bundleId),
+                    phone: sanitizedPhone,
+                    agentId: rawAgentId,
+                    userId: rawUserId,
+                  });
+
+                if (hasMetaSig && !hasValidMetaSig) {
+                  console.error(`🚨 [SECURITY] Moolre webhook rejected tampered BUNDLE_PURCHASE signature: ref=${reference}`);
+                  return NextResponse.json({ received: true, rejected: "invalid_metadata_signature" }, { status: 200 });
+                }
+
+                // CRITICAL SECURITY CHECK: Verify paid amount against authoritative DB bundle price.
+                // Only honor userId (for wholesale agent pricing) when backed by a valid server-signed metadata HMAC.
                 const resolved = await resolveBundlePrice({
                   bundleId: String(bundleId),
-                  userId: typeof userId === "string" && userId ? userId : null,
-                  agentId: typeof agentId === "string" && agentId ? agentId : null,
+                  userId: hasValidMetaSig ? rawUserId : null,
+                  agentId: rawAgentId,
                   requireEmailMatch: customerEmail,
                 });
 

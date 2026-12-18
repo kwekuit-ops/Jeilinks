@@ -13,8 +13,48 @@ export async function savePricing(network: string, bundles: any[]) {
   }
 
   try {
+    // Validate all prices before writing any changes to prevent accidental below-cost typos
+    const existingIds = bundles.map((b) => b.id).filter(Boolean) as string[];
+    const existingBundles = existingIds.length
+      ? await prisma.bundle.findMany({
+          where: { id: { in: existingIds } },
+          select: { id: true, size: true, supplierPrice: true },
+        })
+      : [];
+    const existingById = new Map(existingBundles.map((b) => [b.id, b]));
+
+    for (const bundle of bundles) {
+      const parsedUserPrice = Number(parseFloat(bundle.userPrice));
+      const parsedAgentPrice = Number(parseFloat(bundle.agentPrice));
+      const label = `${network} ${bundle.size || ""}`.trim();
+
+      if (!Number.isFinite(parsedUserPrice) || parsedUserPrice <= 0 || !Number.isFinite(parsedAgentPrice) || parsedAgentPrice <= 0) {
+        return { success: false, error: `Invalid price for ${label}: prices must be greater than GHS 0.` };
+      }
+
+      if (parsedUserPrice < parsedAgentPrice) {
+        return {
+          success: false,
+          error: `User price (GHS ${parsedUserPrice}) cannot be lower than agent price (GHS ${parsedAgentPrice}) for ${label}.`,
+        };
+      }
+
+      if (bundle.id) {
+        const existing = existingById.get(bundle.id);
+        const supplierCost = existing?.supplierPrice ? Number(existing.supplierPrice) : 0;
+        if (supplierCost > 0 && parsedAgentPrice < supplierCost) {
+          return {
+            success: false,
+            error: `Agent price (GHS ${parsedAgentPrice}) for ${label} cannot be lower than supplier cost (GHS ${supplierCost}).`,
+          };
+        }
+      }
+    }
+
     for (const bundle of bundles) {
       const supplierProductId = bundle.supplierProductId ? bundle.supplierProductId.toString() : null;
+      const parsedUserPrice = Number(parseFloat(bundle.userPrice).toFixed(2));
+      const parsedAgentPrice = Number(parseFloat(bundle.agentPrice).toFixed(2));
       let savedBundleId: string;
 
       if (bundle.id) {
@@ -22,8 +62,8 @@ export async function savePricing(network: string, bundles: any[]) {
         const updated = await prisma.bundle.update({
           where: { id: bundle.id },
           data: {
-            userPrice: parseFloat(bundle.userPrice),
-            agentPrice: parseFloat(bundle.agentPrice),
+            userPrice: parsedUserPrice,
+            agentPrice: parsedAgentPrice,
             supplierProductId,
             isActive: bundle.isActive,
           },
@@ -35,8 +75,8 @@ export async function savePricing(network: string, bundles: any[]) {
           data: {
             network,
             size: bundle.size,
-            userPrice: parseFloat(bundle.userPrice) || 0,
-            agentPrice: parseFloat(bundle.agentPrice) || 0,
+            userPrice: parsedUserPrice,
+            agentPrice: parsedAgentPrice,
             supplierProductId,
             isActive: bundle.isActive,
           },

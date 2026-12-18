@@ -8,7 +8,7 @@ import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
 import { processOrderRefund } from "@/lib/orderUtils";
 import { sendPushNotification } from "@/lib/notifications";
-import { resolveBundlePrice, isAmountSufficient } from "@/lib/pricing";
+import { resolveBundlePrice, isAmountSufficient, verifyCheckoutMetadataSignature } from "@/lib/pricing";
 
 
 export async function POST(req: Request) {
@@ -36,6 +36,7 @@ export async function POST(req: Request) {
     let verifiedPaystackAmountPesewas: number | null = null;
     let paystackCustomerEmail: string | null = null;
     let paystackMetaUserId: string | null = null;
+    let hasValidPaystackMetaSig = false;
     let trimmedPaymentRef: string | null = null;
 
     if (paymentMethod === "PAYSTACK") {
@@ -112,6 +113,26 @@ export async function POST(req: Request) {
       phone = typeof meta.phone === "string" ? meta.phone : "";
       agentId = typeof meta.agentId === "string" && meta.agentId.trim() ? meta.agentId.trim() : null;
       paystackMetaUserId = typeof meta.userId === "string" && meta.userId.trim() ? meta.userId.trim() : null;
+
+      const hasMetaSig = typeof meta.sig === "string" && meta.sig.trim().length > 0;
+      hasValidPaystackMetaSig =
+        hasMetaSig &&
+        verifyCheckoutMetadataSignature(paystackSecret, meta.sig, {
+          reference: trimmedPaymentRef,
+          type: "BUNDLE_PURCHASE",
+          bundleId,
+          phone,
+          agentId,
+          userId: paystackMetaUserId,
+        });
+
+      if (hasMetaSig && !hasValidPaystackMetaSig) {
+        console.error(`🚨 [SECURITY] Orders API rejected tampered Paystack metadata signature! ref=${trimmedPaymentRef}`);
+        return NextResponse.json(
+          { message: "Invalid payment metadata signature." },
+          { status: 400 }
+        );
+      }
     }
 
     if (!bundleId || !phone) {
@@ -125,9 +146,9 @@ export async function POST(req: Request) {
     }
 
     const sessionUserId = session ? ((session.user as any).id as string) : null;
-    // If a logged-in agent returns from Paystack without session cookies, allow email-matched meta.userId
-    // (same check as the Paystack webhook) so legitimate wholesale payments are not falsely rejected.
-    const priceUserId = sessionUserId || (paymentMethod === "PAYSTACK" ? paystackMetaUserId : null);
+    // Only trust cookie-less meta.userId when backed by a valid server-issued HMAC signature + matching customer email.
+    const priceUserId =
+      sessionUserId || (paymentMethod === "PAYSTACK" && hasValidPaystackMetaSig ? paystackMetaUserId : null);
     const requireEmailMatch = !sessionUserId && paymentMethod === "PAYSTACK" ? paystackCustomerEmail : null;
 
     // Authoritative server-side price calculation (checks isActive, live role/expiry, valid active agentId, and floors store customPrice at agentPrice)

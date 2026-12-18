@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { resolveBundlePrice, resolveAgentUpgradeFee, sanitizeRedirectUrl } from "@/lib/pricing";
+import { resolveBundlePrice, resolveAgentUpgradeFee, sanitizeRedirectUrl, signCheckoutMetadata } from "@/lib/pricing";
 
 const GH_PHONE_REGEX = /^(02|05)\d{8}$/;
 
@@ -98,7 +98,7 @@ export async function POST(req: NextRequest) {
 
     // Get credentials from DB
     const settings = await prisma.systemSetting.findMany({
-      where: { key: { in: ["NEXT_PUBLIC_MOOLRE_USERNAME", "NEXT_PUBLIC_MOOLRE_PUBLIC_KEY", "NEXT_PUBLIC_MOOLRE_ACCOUNT_NUMBER", "MOOLRE_SANDBOX_MODE"] } }
+      where: { key: { in: ["NEXT_PUBLIC_MOOLRE_USERNAME", "NEXT_PUBLIC_MOOLRE_PUBLIC_KEY", "NEXT_PUBLIC_MOOLRE_ACCOUNT_NUMBER", "MOOLRE_SANDBOX_MODE", "MOOLRE_SECRET_KEY"] } }
     });
     const map: Record<string, string> = {};
     settings.forEach(s => map[s.key] = s.value);
@@ -106,6 +106,7 @@ export async function POST(req: NextRequest) {
     const username = map["NEXT_PUBLIC_MOOLRE_USERNAME"] || process.env.NEXT_PUBLIC_MOOLRE_USERNAME || "";
     const publicKey = map["NEXT_PUBLIC_MOOLRE_PUBLIC_KEY"] || process.env.NEXT_PUBLIC_MOOLRE_PUBLIC_KEY || "";
     const accountNumber = map["NEXT_PUBLIC_MOOLRE_ACCOUNT_NUMBER"] || process.env.NEXT_PUBLIC_MOOLRE_ACCOUNT_NUMBER || "";
+    const moolreSecret = map["MOOLRE_SECRET_KEY"] || process.env.MOOLRE_SECRET_KEY || "";
     const sandboxMode = map["MOOLRE_SANDBOX_MODE"] === "true" || process.env.MOOLRE_SANDBOX_MODE === "true";
 
     if (!username || !accountNumber) {
@@ -123,7 +124,19 @@ export async function POST(req: NextRequest) {
     }
 
     console.log(`[Moolre] Using ${sandboxMode ? "SANDBOX" : "LIVE"} mode`);
+    const trimmedRef = externalRef.trim();
     const safeRedirectUrl = sanitizeRedirectUrl(redirectUrl, req.nextUrl.origin);
+
+    if (moolreSecret && (paymentType === "BUNDLE_PURCHASE" || paymentType === "UPGRADE")) {
+      sanitizedMetadata.sig = signCheckoutMetadata(moolreSecret, {
+        reference: trimmedRef,
+        type: paymentType,
+        bundleId: sanitizedMetadata.bundleId || null,
+        phone: sanitizedMetadata.phone || null,
+        agentId: sanitizedMetadata.agentId || null,
+        userId: sanitizedMetadata.userId || null,
+      });
+    }
 
     const res = await fetch(`${apiBase}/embed/link`, {
       method: "POST",
@@ -136,7 +149,7 @@ export async function POST(req: NextRequest) {
         email: effectiveEmail,
         description: "",
         metadata: sanitizedMetadata,
-        externalref: externalRef.trim(),
+        externalref: trimmedRef,
         redirect: safeRedirectUrl,
         mode: "payment",
         reusable: false,

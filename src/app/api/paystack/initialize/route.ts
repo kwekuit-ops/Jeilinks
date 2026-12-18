@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { resolveBundlePrice, resolveAgentUpgradeFee, sanitizeRedirectUrl } from "@/lib/pricing";
+import { resolveBundlePrice, resolveAgentUpgradeFee, sanitizeRedirectUrl, signCheckoutMetadata } from "@/lib/pricing";
 
 const GH_PHONE_REGEX = /^(02|05)\d{8}$/;
 
@@ -107,7 +107,19 @@ export async function POST(req: NextRequest) {
 
     // Paystack amounts are in kobo/pesewas (smallest unit × 100)
     const amountInPesewas = Math.round(authoritativeAmount * 100);
+    const trimmedRef = externalRef.trim();
     const safeCallbackUrl = sanitizeRedirectUrl(redirectUrl, req.nextUrl.origin);
+
+    if (paymentType === "BUNDLE_PURCHASE" || paymentType === "UPGRADE") {
+      sanitizedMetadata.sig = signCheckoutMetadata(secretKey, {
+        reference: trimmedRef,
+        type: paymentType,
+        bundleId: sanitizedMetadata.bundleId || null,
+        phone: sanitizedMetadata.phone || null,
+        agentId: sanitizedMetadata.agentId || null,
+        userId: sanitizedMetadata.userId || null,
+      });
+    }
 
     const paystackRes = await fetch("https://api.paystack.co/transaction/initialize", {
       method: "POST",
@@ -119,7 +131,7 @@ export async function POST(req: NextRequest) {
         email: effectiveEmail,
         amount: amountInPesewas,
         currency: "GHS",
-        reference: externalRef.trim(),
+        reference: trimmedRef,
         callback_url: safeCallbackUrl,
         metadata: sanitizedMetadata,
       }),
