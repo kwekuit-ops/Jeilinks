@@ -19,6 +19,9 @@ interface UserType {
     orders: number;
   };
   todayOrderCount: number;
+  totalProfit?: number;
+  todayProfit?: number;
+  agentCommissionEarned?: number;
 }
 
 export default function UserManagementClient({ users: initialUsers }: { users: UserType[] }) {
@@ -42,6 +45,12 @@ export default function UserManagementClient({ users: initialUsers }: { users: U
           return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
         case "total_orders":
           return b._count.orders - a._count.orders;
+        case "total_profit":
+          return (b.totalProfit || 0) - (a.totalProfit || 0);
+        case "today_profit":
+          return (b.todayProfit || 0) - (a.todayProfit || 0);
+        case "agent_profit":
+          return (b.agentCommissionEarned || 0) - (a.agentCommissionEarned || 0);
         case "balance":
           return Number(b.balance) - Number(a.balance);
         case "most_orders_today":
@@ -111,6 +120,9 @@ export default function UserManagementClient({ users: initialUsers }: { users: U
             className="px-4 py-2.5 rounded-xl border border-border bg-background text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary/30 text-muted-foreground cursor-pointer"
           >
             <option value="most_orders_today">Most Orders Today</option>
+            <option value="total_profit">Highest Total Profit</option>
+            <option value="today_profit">Highest Profit Today</option>
+            <option value="agent_profit">Highest Agent Profit</option>
             <option value="newest">Newest Joined First</option>
             <option value="oldest">Oldest Joined First</option>
             <option value="total_orders">Highest Total Orders</option>
@@ -137,6 +149,7 @@ export default function UserManagementClient({ users: initialUsers }: { users: U
               <th className="px-6 py-4 font-semibold text-xs uppercase tracking-wider">User Details</th>
               <th className="px-6 py-4 font-semibold text-xs uppercase tracking-wider text-center">Role</th>
               <th className="px-6 py-4 font-semibold text-xs uppercase tracking-wider text-center">Orders</th>
+              <th className="px-6 py-4 font-semibold text-xs uppercase tracking-wider">Profit</th>
               <th className="px-6 py-4 font-semibold text-xs uppercase tracking-wider">Balance</th>
               <th className="px-6 py-4 font-semibold text-xs uppercase tracking-wider">Joined</th>
               <th className="px-6 py-4 font-semibold text-xs uppercase tracking-wider text-right">Actions</th>
@@ -145,7 +158,7 @@ export default function UserManagementClient({ users: initialUsers }: { users: U
           <tbody className="divide-y divide-border">
             {filteredUsers.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-6 py-16 text-center text-muted-foreground text-sm">
+                <td colSpan={7} className="px-6 py-16 text-center text-muted-foreground text-sm">
                   No users found matching &ldquo;{search}&rdquo;
                 </td>
               </tr>
@@ -182,6 +195,30 @@ export default function UserManagementClient({ users: initialUsers }: { users: U
                     </span>
                     {user.todayOrderCount > 0 && index === 0 && (
                         <span className="text-[8px] bg-yellow-400 text-black px-1 rounded-sm font-black mt-1 animate-pulse">TOP</span>
+                    )}
+                  </div>
+                </td>
+                <td className="px-6 py-4 font-mono">
+                  <div className="flex flex-col">
+                    <span
+                      className={cn(
+                        "font-black text-sm",
+                        (user.totalProfit || 0) > 0
+                          ? "text-green-600"
+                          : (user.totalProfit || 0) < 0
+                            ? "text-red-500"
+                            : "text-muted-foreground"
+                      )}
+                    >
+                      {formatCurrency((user.totalProfit || 0).toFixed(2))}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground font-sans font-semibold">
+                      Today: {formatCurrency((user.todayProfit || 0).toFixed(2))}
+                    </span>
+                    {(user.agentCommissionEarned || 0) > 0 && (
+                      <span className="text-[10px] text-indigo-600 font-sans font-bold">
+                        Agent: {formatCurrency((user.agentCommissionEarned || 0).toFixed(2))}
+                      </span>
                     )}
                   </div>
                 </td>
