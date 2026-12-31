@@ -183,7 +183,7 @@ export default async function DashboardPage() {
           <Suspense fallback={null}>
             <AutoRefreshToggle />
           </Suspense>
-          {(user.role === "USER" || user.role === "AGENT") && (
+          {(user.role === "USER" || (user.role === "AGENT" && (user as any).agentExpiry)) && (
             <Link
               href="/become-agent"
               className={cn(

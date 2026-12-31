@@ -4,22 +4,39 @@ import { useSession } from "next-auth/react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "react-hot-toast";
-import { upgradeToAgent } from "./actions";
+import { upgradeToAgent, claimFreeAgentUpgrade } from "./actions";
 import { ShieldCheck, Zap, TrendingUp, Store, ArrowRight } from "lucide-react";
 import PaystackButton from "@/components/PaystackButton";
 
-export default function BecomeAgentPage({ upgradeFee = 10 }: { upgradeFee?: number }) {
-  const { data: session } = useSession();
+export default function BecomeAgentPage({ upgradeFee = 0 }: { upgradeFee?: number }) {
+  const { data: session, update } = useSession();
   const router = useRouter();
   const [isProcessing, setIsProcessing] = useState(false);
 
   const [whatsappUrl, setWhatsappUrl] = useState("");
   const [showSuccess, setShowSuccess] = useState(false);
 
+  const isFree = upgradeFee <= 0;
+
+  const handleFreeUpgrade = async () => {
+    setIsProcessing(true);
+    const result = await claimFreeAgentUpgrade();
+    if (result.success) {
+      await update().catch(() => {});
+      setWhatsappUrl(result.whatsappGroupUrl || "");
+      setShowSuccess(true);
+      toast.success("Congratulations! You are now an AGENT.");
+    } else {
+      toast.error(result.error || "Failed to upgrade account");
+      setIsProcessing(false);
+    }
+  };
+
   const handleSuccess = async (reference: any) => {
     setIsProcessing(true);
     const result = await upgradeToAgent(reference.reference);
     if (result.success) {
+      await update().catch(() => {});
       setWhatsappUrl(result.whatsappGroupUrl || "");
       setShowSuccess(true);
       toast.success("Congratulations! You are now an AGENT.");
@@ -134,30 +151,61 @@ export default function BecomeAgentPage({ upgradeFee = 10 }: { upgradeFee?: numb
         </div>
       ) : (
         <div className="max-w-md mx-auto glass p-8 rounded-3xl border-2 border-primary shadow-2xl shadow-primary/10 text-center">
-            <div className="space-y-2 mb-8">
-                <span className="text-xs font-black uppercase tracking-widest text-primary">Limited Time Offer</span>
-                <div className="flex items-center justify-center space-x-2">
-                    <span className="text-4xl font-black">GHS {Number.isInteger(upgradeFee) ? upgradeFee : upgradeFee.toFixed(2)}</span>
-                    <span className="text-muted-foreground line-through text-lg">GHS 50</span>
+            {isFree ? (
+              <>
+                <div className="space-y-2 mb-8">
+                    <span className="text-xs font-black uppercase tracking-widest text-green-600">100% Free Access</span>
+                    <div className="flex items-center justify-center space-x-2">
+                        <span className="text-4xl font-black text-green-600">FREE</span>
+                        <span className="text-muted-foreground line-through text-lg">GHS 50</span>
+                    </div>
+                    <p className="text-sm text-muted-foreground">No subscription or upgrade fee required</p>
                 </div>
-                <p className="text-sm text-muted-foreground">Every 2 weeks (Subscription)</p>
-            </div>
 
-            <PaystackButton
-              email={session?.user?.email || ""}
-              amount={upgradeFee}
-              onSuccess={handleSuccess}
-              onClose={() => toast.error("Payment cancelled")}
-              disabled={isProcessing}
-              label={isProcessing ? "Processing..." : isAlreadyAgent ? "Pay & Renew Now" : "Pay & Upgrade Now"}
-              className="w-full bg-primary text-primary-foreground py-4 rounded-2xl font-bold text-lg shadow-xl shadow-primary/20 hover:brightness-110 active:scale-95 transition-all disabled:opacity-50"
-              metadata={{
-                type: "UPGRADE",
-                userId: (session?.user as any)?.id
-              }}
-            />
-            
-            <p className="text-[10px] text-muted-foreground mt-4 uppercase font-bold tracking-tighter">Secure Payment via Paystack</p>
+                <button
+                  onClick={handleFreeUpgrade}
+                  disabled={isProcessing}
+                  className="w-full bg-primary text-primary-foreground py-4 rounded-2xl font-bold text-lg shadow-xl shadow-primary/20 hover:brightness-110 active:scale-95 transition-all disabled:opacity-50"
+                >
+                  {isProcessing
+                    ? "Activating..."
+                    : isAlreadyAgent
+                      ? "Activate Free Lifetime Access"
+                      : "Become an Agent for Free"}
+                </button>
+
+                <p className="text-[10px] text-muted-foreground mt-4 uppercase font-bold tracking-tighter">
+                  Instant activation — No payment required
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="space-y-2 mb-8">
+                    <span className="text-xs font-black uppercase tracking-widest text-primary">Limited Time Offer</span>
+                    <div className="flex items-center justify-center space-x-2">
+                        <span className="text-4xl font-black">GHS {Number.isInteger(upgradeFee) ? upgradeFee : upgradeFee.toFixed(2)}</span>
+                        <span className="text-muted-foreground line-through text-lg">GHS 50</span>
+                    </div>
+                    <p className="text-sm text-muted-foreground">Every 2 weeks (Subscription)</p>
+                </div>
+
+                <PaystackButton
+                  email={session?.user?.email || ""}
+                  amount={upgradeFee}
+                  onSuccess={handleSuccess}
+                  onClose={() => toast.error("Payment cancelled")}
+                  disabled={isProcessing}
+                  label={isProcessing ? "Processing..." : isAlreadyAgent ? "Pay & Renew Now" : "Pay & Upgrade Now"}
+                  className="w-full bg-primary text-primary-foreground py-4 rounded-2xl font-bold text-lg shadow-xl shadow-primary/20 hover:brightness-110 active:scale-95 transition-all disabled:opacity-50"
+                  metadata={{
+                    type: "UPGRADE",
+                    userId: (session?.user as any)?.id
+                  }}
+                />
+                
+                <p className="text-[10px] text-muted-foreground mt-4 uppercase font-bold tracking-tighter">Secure Payment via Paystack</p>
+              </>
+            )}
         </div>
       )}
     </div>

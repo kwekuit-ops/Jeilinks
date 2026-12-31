@@ -149,8 +149,11 @@ export async function resolveAgentUpgradeFee(): Promise<{
   const setting = await prisma.systemSetting.findUnique({
     where: { key: "AGENT_UPGRADE_FEE" },
   });
-  const parsed = Number(setting?.value);
-  const fee = Number.isFinite(parsed) && parsed > 0 ? Number(parsed.toFixed(2)) : 10;
+  if (setting?.value === undefined || setting?.value === null || setting.value.trim() === "") {
+    return { fee: 0, expectedPesewas: 0 };
+  }
+  const parsed = Number(setting.value);
+  const fee = Number.isFinite(parsed) && parsed >= 0 ? Number(parsed.toFixed(2)) : 0;
   return {
     fee,
     expectedPesewas: Math.round(fee * 100),

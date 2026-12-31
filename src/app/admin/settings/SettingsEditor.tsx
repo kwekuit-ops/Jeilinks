@@ -345,9 +345,9 @@ export function SettingsEditor({ initialSettings }: { initialSettings: Record<st
               value={settings["AGENT_UPGRADE_FEE"] || ""}
               onChange={(e) => setSettings({...settings, AGENT_UPGRADE_FEE: e.target.value})}
               className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
-              placeholder="10"
+              placeholder="0 (Free)"
             />
-            <p className="text-[10px] text-muted-foreground">Minimum payment required to upgrade or renew as an agent (in GHS).</p>
+            <p className="text-[10px] text-muted-foreground">Set to 0 to let users become agents for free, or enter a GHS amount to charge a fee.</p>
           </div>
         </div>
       </div>

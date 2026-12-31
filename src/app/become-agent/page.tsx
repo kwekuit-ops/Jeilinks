@@ -10,12 +10,12 @@ export const metadata: Metadata = {
 };
 
 export default async function Page() {
-  let upgradeFee = 10;
+  let upgradeFee = 0;
   try {
     const resolved = await resolveAgentUpgradeFee();
     upgradeFee = resolved.fee;
   } catch {
-    // Fallback to default fee if DB is temporarily unreachable
+    // Fallback to free if DB is temporarily unreachable
   }
   return <BecomeAgentPage upgradeFee={upgradeFee} />;
 }
