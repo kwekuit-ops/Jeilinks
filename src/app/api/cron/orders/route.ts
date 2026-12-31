@@ -16,11 +16,11 @@ export async function GET(req: Request) {
   try {
     const failedLookback = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000); // last 7 days
 
-    // Track ONLY BROOKSDATA orders (PROCESSING + recent FAILED) newest-first
-    // so old FuzeServe/MySocialBooster orders never clog the 50-order batch.
+    // Track active supplier orders (JUSTBUYGH + in-flight BROOKSDATA) newest-first
+    // so old legacy FuzeServe/MySocialBooster orders never clog the 50-order batch.
     const pendingOrders = await prisma.order.findMany({
       where: {
-        supplierType: "BROOKSDATA",
+        supplierType: { in: ["JUSTBUYGH", "BROOKSDATA"] },
         supplierOrderId: { not: null },
         OR: [
           { status: "PROCESSING" },
@@ -41,7 +41,7 @@ export async function GET(req: Request) {
 
     for (const order of pendingOrders) {
       const supplierRef = order.supplierOrderId!;
-      const result = await trackOrderOnSupplier(supplierRef, "BROOKSDATA");
+      const result = await trackOrderOnSupplier(supplierRef, order.supplierType);
 
       if (!result.success || !result.status) {
         console.error(`Failed to fetch status for ${supplierRef}: ${result.error}`);

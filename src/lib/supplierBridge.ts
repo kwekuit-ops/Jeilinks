@@ -1,78 +1,124 @@
-import { BrooksDataProvider } from "./suppliers/brooksdata";
+import { JustBuyGHProvider } from "./suppliers/justbuygh";
+import {
+  createSupplierProvider,
+  resolveSupplierType,
+  SupplierType,
+} from "./suppliers";
 import { SupplierProvider } from "./suppliers/types";
 import prisma from "@/lib/prisma";
 
-const ACTIVE_SUPPLIER_TYPE = "BROOKSDATA";
+function deriveJustBuyProductId(
+  network: string,
+  size: string,
+  mtnTier: "mtn" | "mtn_express"
+): string {
+  const netLower = network.trim().toLowerCase();
+  let jbNetwork = "";
+  if (netLower.includes("mtn")) jbNetwork = mtnTier;
+  else if (netLower.includes("telecel") || netLower.includes("voda")) jbNetwork = "telecel";
+  else if (netLower.includes("airtel") || netLower.includes("tigo") || netLower === "at") {
+    jbNetwork = "airteltigo";
+  }
+
+  if (!jbNetwork) return "";
+
+  const sizeMatch = size.trim().match(/^(\d+(?:\.\d+)?)\s*gb$/i);
+  if (!sizeMatch) return "";
+
+  const sizeNum = Number(sizeMatch[1]);
+  if (!Number.isFinite(sizeNum) || sizeNum <= 0) return "";
+
+  return JustBuyGHProvider.encodeProductId(jbNetwork, sizeNum);
+}
 
 /**
- * Returns the BrooksData supplier instance and product ID for a given bundle.
- * Looks up the BROOKSDATA SupplierMapping first, then falls back to bundle.supplierProductId.
+ * Returns the active supplier instance and product ID for a given bundle.
+ * Looks up the active supplier's SupplierMapping first, then falls back safely.
  */
 export async function getSupplierForBundle(bundleId: string): Promise<{
   supplier: SupplierProvider;
   supplierProductId: string;
-  supplierType: string;
+  supplierType: SupplierType;
 }> {
-  const [settingsList, mapping] = await Promise.all([
-    prisma.systemSetting.findMany(),
+  const settingsList = await prisma.systemSetting.findMany();
+  const settings: Record<string, string> = {};
+  settingsList.forEach((s) => (settings[s.key] = s.value));
+
+  const activeType = resolveSupplierType(
+    settings["SUPPLIER_TYPE"] || process.env.SUPPLIER_TYPE
+  );
+
+  const [mapping, bundle] = await Promise.all([
     prisma.supplierMapping.findFirst({
       where: {
         bundleId,
-        supplierType: ACTIVE_SUPPLIER_TYPE,
+        supplierType: activeType,
       },
+    }),
+    prisma.bundle.findUnique({
+      where: { id: bundleId },
+      select: { network: true, size: true, supplierProductId: true },
     }),
   ]);
 
-  const settings: Record<string, string> = {};
-  settingsList.forEach(s => settings[s.key] = s.value);
+  const supplier = buildSupplier(activeType, settings);
 
-  const supplier = buildSupplier(ACTIVE_SUPPLIER_TYPE, settings);
-
-  if (mapping) {
+  if (mapping?.supplierProductId) {
     return {
       supplier,
       supplierProductId: mapping.supplierProductId,
-      supplierType: ACTIVE_SUPPLIER_TYPE,
+      supplierType: activeType,
     };
   }
 
-  // Fallback: use the bundle's own supplierProductId
-  const bundle = await prisma.bundle.findUnique({
-    where: { id: bundleId },
-    select: { supplierProductId: true },
-  });
+  // Fallback for JustBuyGH: use bundle.supplierProductId if it's already a valid JustBuyGH ID,
+  // otherwise derive deterministically from bundle.network + bundle.size (e.g. "mtn|1").
+  if (activeType === "JUSTBUYGH" && bundle) {
+    if (bundle.supplierProductId && JustBuyGHProvider.parseProductId(bundle.supplierProductId)) {
+      return {
+        supplier,
+        supplierProductId: bundle.supplierProductId,
+        supplierType: activeType,
+      };
+    }
+
+    const mtnTier =
+      (settings["JUSTBUYGH_MTN_TIER"] || process.env.JUSTBUYGH_MTN_TIER) === "mtn_express"
+        ? "mtn_express"
+        : "mtn";
+    const derived = deriveJustBuyProductId(bundle.network, bundle.size, mtnTier);
+    if (derived) {
+      return {
+        supplier,
+        supplierProductId: derived,
+        supplierType: activeType,
+      };
+    }
+  }
 
   return {
     supplier,
     supplierProductId: bundle?.supplierProductId || "",
-    supplierType: ACTIVE_SUPPLIER_TYPE,
+    supplierType: activeType,
   };
 }
 
 /**
- * Instantiates the BrooksData supplier provider.
+ * Instantiates the requested supplier provider (defaults to active / JUSTBUYGH).
  * Reads API credentials from settings (DB-first, then env fallback).
  */
-export function buildSupplier(_type?: string, settings: Record<string, string> = {}): SupplierProvider {
-  const apiKey =
-    settings["BROOKSDATA_API_KEY"] ||
-    settings["SUPPLIER_API_KEY"] ||
-    process.env.BROOKSDATA_API_KEY ||
-    process.env.SUPPLIER_API_KEY ||
-    "";
-  const apiBase =
-    settings["BROOKSDATA_API_BASE"] ||
-    settings["SUPPLIER_API_BASE"] ||
-    process.env.BROOKSDATA_API_BASE ||
-    process.env.SUPPLIER_API_BASE ||
-    "";
-
-  return new BrooksDataProvider(apiKey, apiBase);
+export function buildSupplier(
+  type?: string,
+  settings: Record<string, string> = {}
+): SupplierProvider {
+  const resolvedType = resolveSupplierType(
+    type || settings["SUPPLIER_TYPE"] || process.env.SUPPLIER_TYPE
+  );
+  return createSupplierProvider(resolvedType, settings);
 }
 
 /**
- * Place an order on BrooksData for a given bundle.
- * This is the main entry point used by the orders and webhook routes.
+ * Place an order on the active supplier for a given bundle.
  */
 export async function placeOrderOnSupplier(order: {
   bundleId: string;
@@ -97,18 +143,21 @@ export async function placeOrderOnSupplier(order: {
 }
 
 /**
- * Track an order on BrooksData.
+ * Track an order on its originating supplier (supports both JUSTBUYGH and BROOKSDATA).
  */
 export async function trackOrderOnSupplier(
   supplierOrderId: string,
-  _supplierType?: string
+  supplierType?: string | null
 ): Promise<any> {
   try {
     const settingsList = await prisma.systemSetting.findMany();
     const settings: Record<string, string> = {};
-    settingsList.forEach(s => settings[s.key] = s.value);
+    settingsList.forEach((s) => (settings[s.key] = s.value));
 
-    const supplier = buildSupplier(ACTIVE_SUPPLIER_TYPE, settings);
+    const resolvedType = resolveSupplierType(
+      supplierType || settings["SUPPLIER_TYPE"] || process.env.SUPPLIER_TYPE
+    );
+    const supplier = buildSupplier(resolvedType, settings);
     return await supplier.trackOrder(supplierOrderId);
   } catch (err: any) {
     return { success: false, error: err.message };

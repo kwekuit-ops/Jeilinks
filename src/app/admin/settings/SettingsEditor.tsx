@@ -11,11 +11,13 @@ export function SettingsEditor({ initialSettings }: { initialSettings: Record<st
   const [settings, setSettings] = useState(initialSettings);
   const [isSaving, setIsSaving] = useState(false);
 
+  const activeSupplier = settings["SUPPLIER_TYPE"] === "BROOKSDATA" ? "BROOKSDATA" : "JUSTBUYGH";
+
   const handleSave = async () => {
     setIsSaving(true);
     const result = await saveSystemSettings({
       ...settings,
-      SUPPLIER_TYPE: "BROOKSDATA",
+      SUPPLIER_TYPE: activeSupplier,
     });
     if (result.success) {
       toast.success("API settings updated successfully!");
@@ -100,38 +102,122 @@ export function SettingsEditor({ initialSettings }: { initialSettings: Record<st
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center space-x-3 text-primary">
             <Globe className="h-5 w-5" />
-            <h2 className="text-xl font-bold font-outfit">Supplier Configuration (BrooksData)</h2>
+            <h2 className="text-xl font-bold font-outfit">Supplier Configuration</h2>
           </div>
           <span className="text-xs font-bold uppercase tracking-wider bg-primary/10 text-primary px-3 py-1 rounded-full">
-            BrooksData
+            {activeSupplier === "JUSTBUYGH" ? "JustBuyGH" : "BrooksData"}
           </span>
         </div>
-        
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">BrooksData API Key</label>
-            <input 
-              type="password"
-              value={settings["BROOKSDATA_API_KEY"] || settings["SUPPLIER_API_KEY"] || ""}
-              onChange={(e) => setSettings({...settings, BROOKSDATA_API_KEY: e.target.value})}
-              className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
-              placeholder="Enter your BrooksData API key"
-            />
-            <p className="text-[10px] text-muted-foreground">Your secret API key for BrooksData.</p>
-          </div>
 
-          <div className="space-y-2">
-            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">BrooksData API Base URL</label>
-            <input 
-              type="text"
-              value={settings["BROOKSDATA_API_BASE"] || settings["SUPPLIER_API_BASE"] || ""}
-              onChange={(e) => setSettings({...settings, BROOKSDATA_API_BASE: e.target.value})}
-              className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
-              placeholder="https://myspaceserver.com/api"
-            />
-            <p className="text-[10px] text-muted-foreground">Leave blank to use default: https://myspaceserver.com/api</p>
+        <div className="space-y-2">
+          <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">Active Supplier</label>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, SUPPLIER_TYPE: "JUSTBUYGH" })}
+              className={`px-4 py-3 rounded-xl border text-sm font-bold transition-all ${
+                activeSupplier === "JUSTBUYGH"
+                  ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                  : "bg-background text-muted-foreground hover:border-primary/40"
+              }`}
+            >
+              JustBuyGH (DataPlug)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, SUPPLIER_TYPE: "BROOKSDATA" })}
+              className={`px-4 py-3 rounded-xl border text-sm font-bold transition-all ${
+                activeSupplier === "BROOKSDATA"
+                  ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                  : "bg-background text-muted-foreground hover:border-primary/40"
+              }`}
+            >
+              BrooksData
+            </button>
           </div>
+          <p className="text-[10px] text-muted-foreground">
+            Switch the active supplier for new orders. In-flight orders from the previous supplier continue tracking automatically.
+          </p>
         </div>
+
+        {activeSupplier === "JUSTBUYGH" ? (
+          <div className="space-y-4 pt-2 border-t border-border/50">
+            <div className="space-y-2">
+              <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">JustBuyGH API Key</label>
+              <input
+                type="password"
+                value={settings["JUSTBUYGH_API_KEY"] || ""}
+                onChange={(e) => setSettings({ ...settings, JUSTBUYGH_API_KEY: e.target.value })}
+                className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+                placeholder="pk_live_..."
+              />
+              <p className="text-[10px] text-muted-foreground">Your secret Bearer API key from the JustBuyGH dashboard.</p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">JustBuyGH API Base URL</label>
+              <input
+                type="text"
+                value={settings["JUSTBUYGH_API_BASE"] || ""}
+                onChange={(e) => setSettings({ ...settings, JUSTBUYGH_API_BASE: e.target.value })}
+                className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+                placeholder="https://api.dataplug.store/functions/v1"
+              />
+              <p className="text-[10px] text-muted-foreground">Leave blank to use default: https://api.dataplug.store/functions/v1</p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">MTN Package Tier</label>
+              <select
+                value={settings["JUSTBUYGH_MTN_TIER"] || "mtn"}
+                onChange={(e) => setSettings({ ...settings, JUSTBUYGH_MTN_TIER: e.target.value })}
+                className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+              >
+                <option value="mtn">Standard MTN (mtn)</option>
+                <option value="mtn_express">MTN Express (mtn_express)</option>
+              </select>
+              <p className="text-[10px] text-muted-foreground">Choose which JustBuyGH MTN tier maps to your MTN bundles.</p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">JustBuyGH Webhook Signing Secret (Optional)</label>
+              <input
+                type="password"
+                value={settings["JUSTBUYGH_WEBHOOK_SECRET"] || ""}
+                onChange={(e) => setSettings({ ...settings, JUSTBUYGH_WEBHOOK_SECRET: e.target.value })}
+                className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+                placeholder="whsec_..."
+              />
+              <p className="text-[10px] text-muted-foreground">Used to verify X-Webhook-Signature on /api/supplier-webhook.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4 pt-2 border-t border-border/50">
+            <div className="space-y-2">
+              <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">BrooksData API Key</label>
+              <input
+                type="password"
+                value={settings["BROOKSDATA_API_KEY"] || settings["SUPPLIER_API_KEY"] || ""}
+                onChange={(e) => setSettings({ ...settings, BROOKSDATA_API_KEY: e.target.value })}
+                className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+                placeholder="Enter your BrooksData API key"
+              />
+              <p className="text-[10px] text-muted-foreground">Your secret API key for BrooksData.</p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">BrooksData API Base URL</label>
+              <input
+                type="text"
+                value={settings["BROOKSDATA_API_BASE"] || settings["SUPPLIER_API_BASE"] || ""}
+                onChange={(e) => setSettings({ ...settings, BROOKSDATA_API_BASE: e.target.value })}
+                className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+                placeholder="https://myspaceserver.com/api"
+              />
+              <p className="text-[10px] text-muted-foreground">Leave blank to use default: https://myspaceserver.com/api</p>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="glass p-8 rounded-3xl border border-border/50 shadow-sm space-y-6">

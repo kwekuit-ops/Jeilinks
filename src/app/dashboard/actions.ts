@@ -85,7 +85,7 @@ export async function refreshOrderStatus(orderId: string) {
       return { success: false, error: "Supplier has not acknowledged this order yet. Please contact support if it persists." };
     }
 
-    const result = await trackOrderOnSupplier(order.supplierOrderId, "BROOKSDATA");
+    const result = await trackOrderOnSupplier(order.supplierOrderId, order.supplierType);
 
     if (result.success && result.status) {
       const rawStatus = result.status || "";

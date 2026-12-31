@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { resolveSupplierType } from "@/lib/suppliers";
 
 export async function saveSystemSettings(settings: Record<string, string>) {
   const session = await getServerSession(authOptions);
@@ -12,9 +13,10 @@ export async function saveSystemSettings(settings: Record<string, string>) {
   }
 
   try {
+    const activeSupplierType = resolveSupplierType(settings["SUPPLIER_TYPE"]);
     const normalizedSettings: Record<string, string> = {
       ...settings,
-      SUPPLIER_TYPE: "BROOKSDATA",
+      SUPPLIER_TYPE: activeSupplierType,
     };
 
     // Run all upserts in parallel instead of one-by-one
@@ -28,9 +30,9 @@ export async function saveSystemSettings(settings: Record<string, string>) {
       )
     );
 
-    // Sync bundle caches from BrooksData mappings if any exist
+    // Sync bundle caches from the active supplier's mappings if any exist
     const mappings = await prisma.supplierMapping.findMany({
-      where: { supplierType: "BROOKSDATA" }
+      where: { supplierType: activeSupplierType }
     });
 
     if (mappings.length > 0) {
@@ -46,11 +48,12 @@ export async function saveSystemSettings(settings: Record<string, string>) {
         )
       );
     }
-    
+
     // Only revalidate the pages that actually use these settings
     revalidatePath("/");
     revalidatePath("/shop");
     revalidatePath("/admin/settings");
+    revalidatePath("/admin/pricing");
     return { success: true };
   } catch (error) {
     console.error("Save settings error:", error);

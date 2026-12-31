@@ -4,7 +4,7 @@ import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { getActiveSupplier } from "@/lib/suppliers";
+import { getActiveSupplier, getActiveSupplierType } from "@/lib/suppliers";
 
 export async function savePricing(network: string, bundles: any[]) {
   const session = await getServerSession(authOptions);
@@ -51,6 +51,8 @@ export async function savePricing(network: string, bundles: any[]) {
       }
     }
 
+    const activeSupplierType = await getActiveSupplierType();
+
     for (const bundle of bundles) {
       const supplierProductId = bundle.supplierProductId ? bundle.supplierProductId.toString() : null;
       const parsedUserPrice = Number(parseFloat(bundle.userPrice).toFixed(2));
@@ -89,13 +91,13 @@ export async function savePricing(network: string, bundles: any[]) {
           where: {
             bundleId_supplierType: {
               bundleId: savedBundleId,
-              supplierType: "BROOKSDATA",
+              supplierType: activeSupplierType,
             },
           },
           update: { supplierProductId },
           create: {
             bundleId: savedBundleId,
-            supplierType: "BROOKSDATA",
+            supplierType: activeSupplierType,
             supplierProductId,
           },
         });
@@ -115,7 +117,7 @@ export async function syncSupplierProducts() {
   }
 
   try {
-    const activeSupplierType = "BROOKSDATA";
+    const activeSupplierType = await getActiveSupplierType();
 
     const supplier = await getActiveSupplier();
     const products = await supplier.fetchProducts();
