@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { Users, LayoutDashboard, DollarSign, Settings, ShoppingBag, TrendingUp, Wallet, Store } from "lucide-react";
+import { Users, LayoutDashboard, DollarSign, Settings, ShoppingBag, TrendingUp, Wallet, Store, UserCheck } from "lucide-react";
 import prisma from "@/lib/prisma";
 
 export default async function AdminLayout({
@@ -33,6 +33,7 @@ export default async function AdminLayout({
     { name: "Overview", href: "/admin", icon: LayoutDashboard },
     { name: "Users", href: "/admin/users", icon: Users },
     { name: "Orders", href: "/admin/orders", icon: ShoppingBag },
+    { name: "AFA", href: "/admin/afa", icon: UserCheck },
     { name: "Sales & Profits", href: "/admin/sales", icon: TrendingUp },
     { name: "Payouts", href: "/admin/withdrawals", icon: Wallet },
     { name: "Pricing", href: "/admin/pricing", icon: DollarSign },

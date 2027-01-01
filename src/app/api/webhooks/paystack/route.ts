@@ -7,6 +7,7 @@ import { normalizeOrderStatus } from "@/lib/utils";
 import { processOrderCommission } from "@/lib/commissions";
 import { processOrderRefund } from "@/lib/orderUtils";
 import { resolveBundlePrice, resolveAgentUpgradeFee, isAmountSufficient, verifyHmacSignature, verifyCheckoutMetadataSignature } from "@/lib/pricing";
+import { resolveAfaPrice, submitAfaToSupplier, validateAfaInput } from "@/lib/afa";
 
 export async function POST(req: Request) {
   try {
@@ -100,6 +101,66 @@ export async function POST(req: Request) {
             });
           }
         }
+
+      // --- AFA REGISTRATION ---
+      } else if (metadata?.type === "AFA_REGISTRATION") {
+        const existingAfa = await prisma.afaRegistration.findUnique({ where: { paymentRef: reference } });
+        if (existingAfa) {
+          return NextResponse.json({ received: true, message: "AFA registration already processed" }, { status: 200 });
+        }
+
+        const validated = validateAfaInput(metadata);
+        if ("error" in validated) {
+          console.error(`❌ Paystack webhook invalid AFA metadata: ref=${reference}, err=${validated.error}`);
+          return NextResponse.json({ received: true, rejected: "invalid_afa_metadata" }, { status: 200 });
+        }
+
+        const metaUserId = typeof metadata.userId === "string" && metadata.userId.trim() ? metadata.userId.trim() : null;
+        if (
+          typeof metadata.sig === "string" &&
+          metadata.sig.trim().length > 0 &&
+          !verifyCheckoutMetadataSignature(paystackSecret, metadata.sig, {
+            reference,
+            type: "AFA_REGISTRATION",
+            phone: validated.data.phoneNumber,
+            userId: metaUserId,
+          })
+        ) {
+          console.error(`🚨 [SECURITY] Paystack webhook rejected tampered AFA signature: ref=${reference}`);
+          return NextResponse.json({ received: true, rejected: "invalid_metadata_signature" }, { status: 200 });
+        }
+
+        const resolved = await resolveAfaPrice({
+          userId: metaUserId,
+          requireEmailMatch: customerEmail,
+        });
+
+        if ("error" in resolved || !isAmountSufficient(paidPesewas, resolved.expectedPesewas)) {
+          console.error(`🚨 [SECURITY] Paystack webhook rejected underpaid/disabled AFA: ref=${reference}, paid=GHS ${amountGHS}`);
+          return NextResponse.json({ received: true, rejected: "insufficient_amount" }, { status: 200 });
+        }
+
+        let createdAfa;
+        try {
+          createdAfa = await prisma.afaRegistration.create({
+            data: {
+              userId: resolved.verifiedUserId,
+              ...validated.data,
+              amount: amountGHS,
+              supplierCost: resolved.config.supplierCost,
+              paymentMethod: "PAYSTACK",
+              paymentRef: reference,
+              status: "PENDING",
+            },
+          });
+        } catch (afaErr: any) {
+          if (afaErr?.code === "P2002") {
+            return NextResponse.json({ received: true, message: "Already processed" }, { status: 200 });
+          }
+          throw afaErr;
+        }
+
+        await submitAfaToSupplier(createdAfa.id);
 
       // --- UPGRADE ---
       } else if (metadata?.type === "UPGRADE") {

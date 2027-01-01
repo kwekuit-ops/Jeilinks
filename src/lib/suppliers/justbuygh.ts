@@ -263,6 +263,85 @@ export class JustBuyGHProvider implements SupplierProvider {
     }
   }
 
+  async registerAfa(params: {
+    fullName: string;
+    phoneNumber: string;
+    idNumber: string;
+    dateOfBirth: string;
+    town: string;
+    occupation: string;
+    region: string;
+    cropProduce: string;
+    callbackUrl?: string;
+  }): Promise<{
+    success: boolean;
+    registrationId?: string;
+    status?: string;
+    amountPaid?: number;
+    error?: string;
+  }> {
+    let formattedPhone = params.phoneNumber.replace(/\D/g, "");
+    if (formattedPhone.startsWith("233")) {
+      formattedPhone = "0" + formattedPhone.substring(3);
+    } else if (!formattedPhone.startsWith("0")) {
+      formattedPhone = "0" + formattedPhone;
+    }
+
+    const payload: Record<string, string> = {
+      fullName: params.fullName.trim(),
+      phoneNumber: formattedPhone,
+      idNumber: params.idNumber.trim(),
+      dateOfBirth: params.dateOfBirth.trim(),
+      town: params.town.trim(),
+      occupation: params.occupation.trim(),
+      region: params.region.trim(),
+      cropProduce: params.cropProduce.trim(),
+    };
+
+    if (params.callbackUrl) {
+      payload.callbackUrl = params.callbackUrl;
+    }
+
+    console.log(`JustBuyGH AFA Request: POST /afa-api-registration phone=${formattedPhone} fullName=${payload.fullName}`);
+
+    try {
+      const data = await this.request(
+        "/afa-api-registration",
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+        45000
+      );
+
+      if (!data.success || !data.data) {
+        return {
+          success: false,
+          error: data.message || data.error || "JustBuyGH AFA registration failed",
+        };
+      }
+
+      const reg = data.data;
+      const registrationId = String(reg.registration_id || reg.id || "").trim();
+      const status = this.normalizeStatus(String(reg.status || "processing"));
+
+      console.log(`JustBuyGH AFA Response: registration_id=${registrationId} status=${status}`);
+
+      return {
+        success: true,
+        registrationId,
+        status,
+        amountPaid: reg.amount_paid !== undefined ? Number(reg.amount_paid) : undefined,
+      };
+    } catch (error: any) {
+      console.error("JustBuyGH registerAfa error:", error);
+      return {
+        success: false,
+        error: error.message || "AFA registration request failed",
+      };
+    }
+  }
+
   /**
    * Normalize JustBuyGH order statuses to the standard set used by the app & cron job:
    * "completed", "failed", "processing"

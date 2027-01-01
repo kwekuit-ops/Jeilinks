@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { resolveBundlePrice, resolveAgentUpgradeFee, sanitizeRedirectUrl, signCheckoutMetadata } from "@/lib/pricing";
+import { resolveAfaPrice, validateAfaInput } from "@/lib/afa";
 
 const GH_PHONE_REGEX = /^(02|05)\d{8}$/;
 
@@ -93,6 +94,24 @@ export async function POST(req: NextRequest) {
         amount: authoritativeAmount,
         userId: sessionUserId,
       };
+    } else if (paymentType === "AFA_REGISTRATION") {
+      const validated = validateAfaInput(metadata || {});
+      if ("error" in validated) {
+        return NextResponse.json({ error: validated.error }, { status: 400 });
+      }
+
+      const resolved = await resolveAfaPrice({ userId: sessionUserId });
+      if ("error" in resolved) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
+      }
+
+      authoritativeAmount = resolved.expectedAmount;
+      sanitizedMetadata = {
+        type: "AFA_REGISTRATION",
+        ...validated.data,
+        phone: validated.data.phoneNumber,
+        userId: resolved.verifiedUserId,
+      };
     } else {
       return NextResponse.json({ error: "Unsupported payment type" }, { status: 400 });
     }
@@ -110,7 +129,7 @@ export async function POST(req: NextRequest) {
     const trimmedRef = externalRef.trim();
     const safeCallbackUrl = sanitizeRedirectUrl(redirectUrl, req.nextUrl.origin);
 
-    if (paymentType === "BUNDLE_PURCHASE" || paymentType === "UPGRADE") {
+    if (paymentType === "BUNDLE_PURCHASE" || paymentType === "UPGRADE" || paymentType === "AFA_REGISTRATION") {
       sanitizedMetadata.sig = signCheckoutMetadata(secretKey, {
         reference: trimmedRef,
         type: paymentType,

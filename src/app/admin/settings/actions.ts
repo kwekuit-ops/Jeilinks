@@ -52,6 +52,7 @@ export async function saveSystemSettings(settings: Record<string, string>) {
     // Only revalidate the pages that actually use these settings
     revalidatePath("/");
     revalidatePath("/shop");
+    revalidatePath("/afa");
     revalidatePath("/admin/settings");
     revalidatePath("/admin/pricing");
     return { success: true };

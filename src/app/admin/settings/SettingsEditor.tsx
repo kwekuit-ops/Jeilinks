@@ -352,6 +352,81 @@ export function SettingsEditor({ initialSettings }: { initialSettings: Record<st
         </div>
       </div>
 
+      {/* MTN AFA Registration Settings */}
+      <div className="glass p-8 rounded-3xl border border-border/50 shadow-sm space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-xl font-bold font-outfit">MTN AFA Registration (JustBuyGH)</h2>
+            <p className="text-xs text-muted-foreground">
+              Configure pricing and availability for automated AFA registrations (supplier cost: GHS 9.50).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setSettings({
+                ...settings,
+                AFA_ENABLED: settings["AFA_ENABLED"] === "false" ? "true" : "false",
+              })
+            }
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${
+              settings["AFA_ENABLED"] !== "false" ? "bg-amber-500" : "bg-gray-200"
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                settings["AFA_ENABLED"] !== "false" ? "translate-x-6" : "translate-x-1"
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-2">
+            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">
+              Retail Price (GHS)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={settings["AFA_USER_PRICE"] ?? "15"}
+              onChange={(e) => setSettings({ ...settings, AFA_USER_PRICE: e.target.value })}
+              className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+              placeholder="15"
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="text-xs font-black uppercase tracking-widest text-green-600">
+              Agent Price (GHS)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={settings["AFA_AGENT_PRICE"] ?? "12"}
+              onChange={(e) => setSettings({ ...settings, AFA_AGENT_PRICE: e.target.value })}
+              className="w-full bg-background border border-green-500/30 rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-green-500 outline-none font-bold text-green-700"
+              placeholder="12"
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground">
+              Supplier Cost (GHS)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={settings["AFA_SUPPLIER_COST"] ?? "9.50"}
+              onChange={(e) => setSettings({ ...settings, AFA_SUPPLIER_COST: e.target.value })}
+              className="w-full bg-background border rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-primary outline-none"
+              placeholder="9.50"
+            />
+          </div>
+        </div>
+      </div>
+
       {/* Network Toggles */}
       <div className="glass p-8 rounded-3xl border border-border/50 shadow-sm space-y-6">
         <div className="flex items-center space-x-3 text-purple-500 mb-2">
