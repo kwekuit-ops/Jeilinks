@@ -74,9 +74,9 @@ export function PricingEditor({ initialBundles }: { initialBundles: Bundle[] }) 
     setIsSaving(true);
     const networkData = formData[activeTab];
     
-    // Only save bundles that have prices set
+    // Only save bundles that have prices and supplier ID set
     const bundlesToSave = Object.values(networkData).filter(
-      b => b.userPrice !== "" && b.agentPrice !== "" && b.supplierProductId !== ""
+      b => b.userPrice !== "" && b.agentPrice !== "" && String(b.supplierProductId || "").trim() !== ""
     );
 
     const result = await savePricing(activeTab, bundlesToSave);
@@ -193,8 +193,8 @@ export function PricingEditor({ initialBundles }: { initialBundles: Bundle[] }) 
                 <div className="md:col-span-3 space-y-1">
                   <label className="md:hidden text-xs font-black uppercase tracking-widest text-purple-600">Supplier Product ID</label>
                   <input 
-                    type="number" 
-                    placeholder="Supplier ID"
+                    type="text" 
+                    placeholder="Supplier ID (e.g. telecel|10)"
                     value={row.supplierProductId}
                     onChange={(e) => handleInputChange(activeTab, size, 'supplierProductId', e.target.value)}
                     className="w-full bg-background border border-purple-500/30 rounded-xl px-4 py-3 md:py-2 text-sm focus:ring-2 focus:ring-purple-500/20 outline-none transition-all"

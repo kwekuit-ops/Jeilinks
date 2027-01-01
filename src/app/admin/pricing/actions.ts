@@ -54,7 +54,8 @@ export async function savePricing(network: string, bundles: any[]) {
     const activeSupplierType = await getActiveSupplierType();
 
     for (const bundle of bundles) {
-      const supplierProductId = bundle.supplierProductId ? bundle.supplierProductId.toString() : null;
+      const trimmedSupplierId = bundle.supplierProductId ? bundle.supplierProductId.toString().trim() : "";
+      const supplierProductId = trimmedSupplierId || null;
       const parsedUserPrice = Number(parseFloat(bundle.userPrice).toFixed(2));
       const parsedAgentPrice = Number(parseFloat(bundle.agentPrice).toFixed(2));
       let savedBundleId: string;
@@ -123,6 +124,7 @@ export async function syncSupplierProducts() {
     const products = await supplier.fetchProducts();
     
     let updatedCount = 0;
+    const syncedBundleIds = new Set<string>();
 
     // 1. Process all products from supplier
     for (const prod of products) {
@@ -152,6 +154,7 @@ export async function syncSupplierProducts() {
             isActive: true,
           }
         });
+        syncedBundleIds.add(existing.id);
 
         await prisma.supplierMapping.upsert({
             where: {
@@ -184,6 +187,7 @@ export async function syncSupplierProducts() {
              isActive: true,
           }
         });
+        syncedBundleIds.add(newBundle.id);
 
         await prisma.supplierMapping.create({
             data: {
@@ -195,6 +199,17 @@ export async function syncSupplierProducts() {
         });
       }
       updatedCount++;
+    }
+
+    // 1.5 Disable bundles that are no longer offered by the active supplier
+    if (syncedBundleIds.size > 0) {
+      await prisma.bundle.updateMany({
+        where: {
+          id: { notIn: Array.from(syncedBundleIds) },
+          isActive: true,
+        },
+        data: { isActive: false },
+      });
     }
 
     // 2. Run Global Cleanup once after sync
